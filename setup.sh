@@ -137,6 +137,20 @@ no_clis_selected() {
     return 0
 }
 
+has_install_selection() {
+    local selected
+
+    if (( PIP_SELECTED || ASTRAL_UV_SELECTED )) || [[ $cuda_choice != none || $python_choice != none ]]; then
+        return 0
+    fi
+    for selected in "${DEPENDENCY_SELECTED[@]}" "${CLI_SELECTED[@]}"; do
+        if (( selected )); then
+            return 0
+        fi
+    done
+    return 1
+}
+
 install_defaults_selected() {
     all_dependencies_selected &&
         (( ! TMUX_CONFIG_SELECTED )) &&
@@ -201,6 +215,7 @@ FOCUS_CONTROLS=(
     "install"
     "cancel"
     "install_defaults"
+    "deselect_all"
     "dependency:0"
     "dependency:1"
     "dependency:2"
@@ -371,6 +386,10 @@ register_control_hitbox() {
     HITBOX_RIGHTS+=("$((left + ${#text} - 1))")
 }
 control_is_enabled() {
+    if [ "$1" = "install" ]; then
+        has_install_selection
+        return
+    fi
     if [ "$1" = "tmux_config" ]; then
         (( DEPENDENCY_SELECTED[TMUX_INDEX] ))
         return
@@ -437,7 +456,8 @@ build_panel() {
     local cancel_text
     local content
     local custom_text
-    local custom_installation_text
+    local defaults_text
+    local deselect_text
     local tmux_config_text
     local default_text
     local field_text
@@ -471,20 +491,25 @@ build_panel() {
     append_separator "Selection"
     if install_defaults_selected; then
         all_selected=1
-        selected_mark=" "
         CONTROL_TEXT="  [X] Install Defaults"
     else
-        selected_mark="X"
+        if has_install_selection; then
+            selected_mark="X"
+        fi
         control_text "install_defaults" "[ ] Install Defaults"
     fi
-    printf -v content '%-25.25s' "$CONTROL_TEXT"
+    defaults_text="$CONTROL_TEXT"
+    control_text "deselect_all" "[ Deselect All ]"
+    deselect_text="$CONTROL_TEXT"
+    printf -v content '%-25s  %-18s' "$defaults_text" "$deselect_text"
     center_content "$content"
     PANEL_LINES+=("│${CENTERED_CONTENT}│")
     if (( ! all_selected )); then
-        register_control_hitbox "install_defaults" "$CONTROL_TEXT"
+        register_control_hitbox "install_defaults" "$defaults_text"
     fi
-    custom_installation_text="  [${selected_mark}] Custom Installation"
-    center_content "$custom_installation_text"
+    register_control_hitbox "deselect_all" "$deselect_text"
+    printf -v content '%-25s  %-18s' "  [${selected_mark}] Custom Installation" ""
+    center_content "$content"
     PANEL_LINES+=("│${CENTERED_CONTENT}│")
 
     append_separator "Install / Update Dependencies"
@@ -692,8 +717,6 @@ style_panel_line() {
         else
             body="${STYLE_MUTED}${body}${STYLE_RESET}"
         fi
-    elif (( line_index == 4 )) && install_defaults_selected; then
-        body="${STYLE_MUTED}${body}${STYLE_RESET}"
     elif (( line_index == 5 || line_index == 18 || line_index == 19 || line_index == 20 || line_index == 27 )); then
         body="${STYLE_MUTED}${body}${STYLE_RESET}"
     else
@@ -713,7 +736,11 @@ style_panel_line() {
             body="${body//"[X]"/${STYLE_SELECTED}[X]${STYLE_RESET}}"
         fi
     fi
-    if (( line_index == 16 )) && [ "$cuda_choice" != "custom" ]; then
+    if (( line_index == 1 )) && ! has_install_selection; then
+        disabled_field="[ Install ]"
+    elif (( line_index == 4 )) && install_defaults_selected; then
+        disabled_field="Install Defaults"
+    elif (( line_index == 16 )) && [ "$cuda_choice" != "custom" ]; then
         disabled_field="$CUDA_FIELD_BOX"
     elif (( line_index == 24 )) && [ "$python_choice" != "custom" ]; then
         disabled_field="$PYTHON_FIELD_BOX"
@@ -1143,7 +1170,8 @@ edit_version() {
                     fi
                     if [ "$MOUSE_CONTROL" = "${kind}_default" ] ||
                        [ "$MOUSE_CONTROL" = "${kind}_custom" ] ||
-                       [ "$MOUSE_CONTROL" = "install_defaults" ]; then
+                       [ "$MOUSE_CONTROL" = "install_defaults" ] ||
+                       [ "$MOUSE_CONTROL" = "deselect_all" ]; then
                         editing=""
                         status_message=""
                         activate_focused "mouse"
@@ -1246,21 +1274,26 @@ edit_version() {
 }
 
 
-select_install_defaults() {
+set_install_preset() {
+    local version_choice="$1"
+    local selected=0
     local index
 
+    if [ "$version_choice" = "default" ]; then
+        selected=1
+    fi
     for ((index = 0; index < ${#DEPENDENCY_SELECTED[@]}; index++)); do
-        DEPENDENCY_SELECTED[index]=1
+        DEPENDENCY_SELECTED[index]=$selected
     done
     TMUX_CONFIG_SELECTED=0
     for ((index = 0; index < ${#CLI_SELECTED[@]}; index++)); do
         CLI_SELECTED[index]=0
     done
-    PIP_SELECTED=1
-    ASTRAL_UV_SELECTED=1
-    cuda_choice="default"
+    PIP_SELECTED=$selected
+    ASTRAL_UV_SELECTED=$selected
+    cuda_choice="$version_choice"
     cuda_buffer=""
-    python_choice="default"
+    python_choice="$version_choice"
     python_buffer=""
 }
 
@@ -1380,6 +1413,11 @@ perform_installation() {
     local -a cuda_args=(-y)
     local -a python_args=(-y)
     local -a cli_args=(-y)
+
+    if ! has_install_selection; then
+        status_message="Select at least one item to install."
+        return 0
+    fi
 
     if [ "$cuda_choice" = "custom" ] && ! validate_cuda_versions "$cuda_buffer"; then
         set_focus_control "cuda_field"
@@ -1601,9 +1639,10 @@ activate_focused() {
             return 3
             ;;
         install_defaults)
-            if ! install_defaults_selected; then
-                select_install_defaults
-            fi
+            set_install_preset "default"
+            ;;
+        deselect_all)
+            set_install_preset "none"
             ;;
         dependency:*)
             index="${control#dependency:}"
