@@ -771,6 +771,9 @@ run_preflight() {
     if section_selected "$SELECT_GO" || section_selected "$SELECT_ZIG"; then
         preflight_command sha256sum 0 || :
     fi
+    if section_selected "$SELECT_ZIG" || section_selected "$SELECT_NEOVIM"; then
+        preflight_command flock 0 || :
+    fi
     preflight_check_user_paths
 
     if [ "$os_detected" -eq 1 ]; then
@@ -1640,6 +1643,53 @@ else
 fi
 
 
+# Install a complete root-owned release before exposing its executable on PATH.
+install_tool_archive() {
+    local archive="$1" destination="$2" executable="$3" checksum="${4:-}"
+
+    sudo bash -s -- "$archive" "$destination" "$executable" "$checksum" <<'INSTALL_ARCHIVE'
+set -eu
+archive=$1
+destination=$2
+executable=$3
+checksum=$4
+parent=${destination%/*}
+
+umask 022
+mkdir -p -- "$parent" /usr/local/bin
+exec 9<"$parent"
+flock -x 9
+stage=$(mktemp -d -- "$parent/.install.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+cd -- "$stage"
+
+cp -- "$archive" release.tar
+if [[ -n $checksum ]] && ! printf '%s  release.tar\n' "$checksum" | sha256sum --check --status; then
+    printf 'Checksum verification failed for %s\n' "$archive" >&2
+    exit 1
+fi
+mkdir tree
+tar --extract --file=release.tar --directory=tree --strip-components=1 --no-same-owner --no-same-permissions
+if [[ ! -f tree/$executable || ! -x tree/$executable ]]; then
+    printf 'Missing executable %s in %s\n' "$executable" "$archive" >&2
+    exit 1
+fi
+
+# Use a unique backup on the same filesystem until the command link is in place.
+suffix=${stage##*/}
+previous=$destination$suffix
+mv -T --backup=simple --suffix="$suffix" -- tree "$destination"
+if ! ln -sfnT -- "$destination/$executable" "/usr/local/bin/${executable##*/}"; then
+    mv -T -- "$destination" unlinked
+    if [[ -e $previous || -L $previous ]]; then
+        mv -T -- "$previous" "$destination"
+    fi
+    exit 1
+fi
+rm -rf -- "$previous"
+INSTALL_ARCHIVE
+}
+
 # Install the latest stable Zig release
 ZIG_ALREADY_AVAILABLE=false
 ZIG_CURRENT_VERSION=""
@@ -1712,10 +1762,8 @@ if [[ "$INSTALL_ZIG" =~ ^[Yy]$ ]]; then
         fi
 
         ZIG_TARBALL="${ZIG_DOWNLOAD_URL##*/}"
-        ZIG_ARCHIVE_ROOT="${ZIG_TARBALL%.tar.xz}"
-        ZIG_INSTALL_ROOT="/opt/zig"
-        ZIG_INSTALL_DIR="$ZIG_INSTALL_ROOT/$ZIG_VERSION"
-        TMP_DIR="$(mktemp -d /tmp/zig-install.XXXXXX)"
+        ZIG_INSTALL_DIR="/opt/zig/$ZIG_VERSION"
+        TMP_DIR="$(mktemp -d /tmp/zig-install.XXXXXX)" || exit 1
 
         print_info "Downloading $ZIG_TARBALL to $TMP_DIR..."
         if ! curl --proto '=https' --tlsv1.2 -fL "$ZIG_DOWNLOAD_URL" -o "$TMP_DIR/$ZIG_TARBALL"; then
@@ -1724,37 +1772,9 @@ if [[ "$INSTALL_ZIG" =~ ^[Yy]$ ]]; then
             exit 1
         fi
 
-        print_info "Verifying $ZIG_TARBALL..."
-        if ! (cd "$TMP_DIR" && printf '%s  %s\n' "$ZIG_SHA256" "$ZIG_TARBALL" | sha256sum -c -); then
-            print_error "Zig archive checksum verification failed"
-            rm -rf "$TMP_DIR"
-            exit 1
-        fi
-
-        if ! tar -C "$TMP_DIR" -xJf "$TMP_DIR/$ZIG_TARBALL"; then
-            print_error "Failed to extract Zig archive"
-            rm -rf "$TMP_DIR"
-            exit 1
-        fi
-
-        ZIG_EXTRACTED_DIR="$TMP_DIR/$ZIG_ARCHIVE_ROOT"
-        if [ ! -x "$ZIG_EXTRACTED_DIR/zig" ]; then
-            print_error "Zig executable not found in extracted archive"
-            rm -rf "$TMP_DIR"
-            exit 1
-        fi
-
         print_info "Installing Zig to $ZIG_INSTALL_DIR..."
-        sudo mkdir -p "$ZIG_INSTALL_ROOT" /usr/local/bin
-        sudo rm -rf "$ZIG_INSTALL_DIR"
-        if ! sudo mv "$ZIG_EXTRACTED_DIR" "$ZIG_INSTALL_DIR"; then
+        if ! install_tool_archive "$TMP_DIR/$ZIG_TARBALL" "$ZIG_INSTALL_DIR" zig "$ZIG_SHA256"; then
             print_error "Failed to install Zig to $ZIG_INSTALL_DIR"
-            rm -rf "$TMP_DIR"
-            exit 1
-        fi
-
-        if ! sudo ln -sfn "$ZIG_INSTALL_DIR/zig" /usr/local/bin/zig; then
-            print_error "Failed to link Zig into /usr/local/bin"
             rm -rf "$TMP_DIR"
             exit 1
         fi
@@ -1816,7 +1836,7 @@ if [[ "$INSTALL_NVIM_LATEST" =~ ^[Yy]$ ]]; then
             exit 1
         fi
 
-        TMP_DIR="$(mktemp -d /tmp/nvim-install.XXXXXX)"
+        TMP_DIR="$(mktemp -d /tmp/nvim-install.XXXXXX)" || exit 1
         NVIM_TARBALL=""
         for asset in "${NVIM_ASSETS[@]}"; do
             URL="$NEOVIM_RELEASE_DOWNLOAD_URL/$asset"
@@ -1836,20 +1856,9 @@ if [[ "$INSTALL_NVIM_LATEST" =~ ^[Yy]$ ]]; then
             rm -rf "$TMP_DIR"
             exit 1
         fi
-        NVIM_TOP_DIR="$(tar -tf "$NVIM_TARBALL" | head -n1 | cut -d/ -f1)"
-        if [ -z "$NVIM_TOP_DIR" ]; then
-            print_error "Failed to read Neovim archive contents"
-            rm -rf "$TMP_DIR"
-            exit 1
-        fi
-        sudo mkdir -p /opt
-        if ! sudo tar -C /opt -xzf "$NVIM_TARBALL"; then
-            print_error "Failed to extract Neovim archive"
-            rm -rf "$TMP_DIR"
-            exit 1
-        fi
-        if ! sudo ln -sfn "/opt/$NVIM_TOP_DIR/bin/nvim" /usr/local/bin/nvim; then
-            print_error "Failed to link Neovim binary"
+        NVIM_INSTALL_DIR="/opt/${asset%.tar.gz}"
+        if ! install_tool_archive "$NVIM_TARBALL" "$NVIM_INSTALL_DIR" bin/nvim; then
+            print_error "Failed to install Neovim to $NVIM_INSTALL_DIR"
             rm -rf "$TMP_DIR"
             exit 1
         fi
