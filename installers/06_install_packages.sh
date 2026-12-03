@@ -959,6 +959,52 @@ run_uv_install() {
     return 1
 }
 
+select_pytorch_cuda_backend() {
+    local python_bin="$1"
+    local cuda_version="$2"
+    shift 2
+    local candidates backend probe_output
+    # PyTorch does not publish a wheel channel for every toolkit minor release.
+    # Discover same-major channels no newer than the compiler we will actually use.
+    candidates=$("$python_bin" - "$cuda_version" <<'PY'
+import re
+import sys
+from urllib.request import urlopen
+
+major, minor = map(int, sys.argv[1].split("."))
+try:
+    with urlopen("https://download.pytorch.org/whl/", timeout=30) as response:
+        index = response.read().decode()
+except Exception as error:
+    sys.exit(f"Could not discover official PyTorch CUDA channels: {error}")
+channels = set(re.findall(r'href="(cu\d+)/"', index))
+compatible = []
+for channel in channels:
+    digits = channel[2:]
+    channel_major, channel_minor = int(digits[:-1]), int(digits[-1])
+    if channel_major == major and channel_minor <= minor:
+        compatible.append((channel_minor, channel))
+for _, channel in sorted(compatible, reverse=True):
+    print(channel)
+PY
+    ) || return 1
+    for backend in $candidates; do
+        # Let uv check the current Python/platform wheel tags and exact package
+        # versions. --reinstall makes this independent of an existing installation.
+        if probe_output=$(uv pip install --python "$python_bin" --dry-run \
+            --reinstall --no-deps --torch-backend="$backend" "$@" 2>&1); then
+            printf '%s\n' "$backend"
+            return 0
+        fi
+        printf 'PyTorch %s does not provide the requested compatible wheels; trying the next channel.\n' "$backend" >&2
+    done
+    printf 'No compatible PyTorch wheels found for CUDA %s and packages: %s\n' "$cuda_version" "$*" >&2
+    if [ -n "${probe_output:-}" ]; then
+        printf '%s\n' "$probe_output" >&2
+    fi
+    return 1
+}
+
 run_pip_install() {
     if [ -z "${VIRTUAL_ENV:-}" ]; then
         print_error "No active virtual environment detected for pip install."
@@ -1732,7 +1778,7 @@ install_h200_nvidia_glm53flash_dflash2_vllm_3b5189828() {
     ensure_active_environment_matches "h200-nvidia-glm53flash-dflash2-vllm-3b5189828" || return 1
     # Official main frozen for this H200 campaign; no exact-SHA wheel was published.
     # https://github.com/vllm-project/vllm/commit/3b518982806cacf5346c04fdcab87e955437d017
-    # Full unmodified native SM90 build: Python 3.12.14, nvcc 13.2.86, GCC 15, Rust 1.99.
+    # Full unmodified native SM90 build using the selected host CUDA toolkit.
     # Shallow-checkout metadata reports 0.1.dev1+g3b5189828; no older prebuilt engine binaries.
     # TP4, 1,048,576 context, utilization 0.93: settled startup reserve 9,356 MiB per GPU.
     # Native SM90 sparse MLA with Humming NVFP4 linear/MoE and a separate BF16 DFlash2 cache.
@@ -1740,15 +1786,32 @@ install_h200_nvidia_glm53flash_dflash2_vllm_3b5189828() {
     local repository="https://github.com/vllm-project/vllm.git"
     local source_dir="$HOME/.local/share/h200-sources/nvidia-glm53flash-dflash2-vllm-3b5189828"
     local cuda_home="${CUDA_HOME:-/usr/local/cuda}"
+    local cuda_version nvcc_version torch_backend
     local sudo_prefix=()
     if [ "$(id -u)" -ne 0 ]; then
         sudo_prefix=(sudo)
     fi
-    if [ ! -x "$cuda_home/bin/nvcc" ] ||
-       [[ "$("$cuda_home/bin/nvcc" --version)" != *"release 13.2"* ]]; then
-        print_error "This native vLLM build requires the validated CUDA 13.2 toolkit."
+    if [ ! -x "$cuda_home/bin/nvcc" ]; then
+        print_error "A CUDA toolkit with nvcc is required; set CUDA_HOME to its installation directory."
         return 1
     fi
+    cuda_home=$(cd -- "$cuda_home" && pwd -P) || return 1
+    nvcc_version=$("$cuda_home/bin/nvcc" --version) || return 1
+    if [[ "$nvcc_version" =~ release[[:space:]]+([0-9]+\.[0-9]+) ]]; then
+        cuda_version="${BASH_REMATCH[1]}"
+    else
+        print_error "Could not detect the CUDA version from $cuda_home/bin/nvcc."
+        return 1
+    fi
+    if [ "${cuda_version%%.*}" -lt 13 ]; then
+        print_error "This upstream vLLM commit requires CUDA 13 dependencies (Humming/CUTLASS cu13); detected CUDA $cuda_version."
+        return 1
+    fi
+    torch_backend=$(select_pytorch_cuda_backend "$VIRTUAL_ENV/bin/python" "$cuda_version" \
+        "torch==2.14.0" "torchvision==0.29.0" "torchcodec==0.17.0") || return 1
+    # Keep CMake and native build products from another toolkit out of this build.
+    source_dir="${source_dir}-cuda${cuda_version}"
+    print_info "Building with CUDA $cuda_version at $cuda_home; using compatible PyTorch $torch_backend wheels."
     # Bundled DeepGEMM requires elfutils/libdwfl.h and libelf development headers.
     run_command "${sudo_prefix[@]}" apt-get install -y --no-install-recommends libdw-dev libelf-dev || return 1
 
@@ -1771,24 +1834,26 @@ install_h200_nvidia_glm53flash_dflash2_vllm_3b5189828() {
     fi
 
     # Torchaudio 2.11's official stable-ABI CPU wheel supports Torch >=2.11 without
-    # importing its incompatible CUDA 13.0 build into this Torch/CUDA 13.2 environment.
+    # importing a different CUDA runtime into this environment.
     # https://docs.pytorch.org/audio/stable/installation.html
-    run_uv_install --python "$VIRTUAL_ENV/bin/python" --prerelease=allow --torch-backend=cu132 \
+    CUDA_HOME="$cuda_home" PATH="$cuda_home/bin:$PATH" \
+        run_uv_install --python "$VIRTUAL_ENV/bin/python" --prerelease=allow --torch-backend="$torch_backend" \
+        --reinstall-package torch --reinstall-package torchvision --reinstall-package torchcodec \
         -r "$source_dir/requirements/cuda.txt" \
         "torchaudio @ https://download-r2.pytorch.org/whl/cpu/torchaudio-2.11.0%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=2354248848d06a9ae1e7a12165f800f0dda7df60ecac9fca892322b722b922c0" \
-        "torch==2.14.0+cu132" "torchvision==0.29.0+cu132" "torchcodec==0.17.0+cu132" \
+        "torch==2.14.0" "torchvision==0.29.0" "torchcodec==0.17.0" \
         "transformers==5.19.0" "tokenizers==0.23.3" "triton==3.8.0" \
-        "cuda-toolkit==13.2.1" "nccl-extensions==0.1.0" \
+        "nccl-extensions==0.1.0" \
         "cmake>=3.26.1" ninja "packaging>=24.2" "setuptools>=77.0.3,<81.0.0" \
         "setuptools-scm>=8.0" "setuptools-rust>=1.9.0" wheel jinja2 || return 1
     print_info "Building and installing upstream NVIDIA GLM Flash vLLM at ${source_commit}..."
-    CUDA_VISIBLE_DEVICES="" CUDA_HOME="$cuda_home" TORCH_CUDA_ARCH_LIST=9.0 \
-        MAX_JOBS=32 NVCC_THREADS=1 VLLM_MAIN_CUDA_VERSION=13.2 \
+    CUDA_VISIBLE_DEVICES="" CUDA_HOME="$cuda_home" PATH="$cuda_home/bin:$PATH" TORCH_CUDA_ARCH_LIST=9.0 \
+        MAX_JOBS=32 NVCC_THREADS=1 \
         VLLM_USE_PRECOMPILED=0 VLLM_USE_PRECOMPILED_RUST=0 \
-        run_uv_install --python "$VIRTUAL_ENV/bin/python" --no-build-isolation --no-deps "$source_dir" || return 1
-    # Upstream selects FlashInfer 0.7.2 cubins and normalizes CUDA 13.2 to cu130 JIT caches.
+        run_uv_install --python "$VIRTUAL_ENV/bin/python" --no-build-isolation --no-deps --reinstall-package vllm --no-cache "$source_dir" || return 1
+    # Upstream chooses FlashInfer cubins/JIT caches for the installed Torch runtime.
     run_command env CUDA_VISIBLE_DEVICES="" CUDA_HOME="$cuda_home" \
-        VIRTUAL_ENV="$VIRTUAL_ENV" PATH="$VIRTUAL_ENV/bin:$PATH" \
+        VIRTUAL_ENV="$VIRTUAL_ENV" PATH="$VIRTUAL_ENV/bin:$cuda_home/bin:$PATH" \
         "$VIRTUAL_ENV/bin/vllm" download-kernels || return 1
 }
 
@@ -3141,7 +3206,7 @@ install_rtxpro6k_nvidia_sglang_pr_13e5dcf04f082f8040f46d49() {
     # Runtime pins do not promise byte-identical compiler or isolated Python build tools.
     if ! command -v rustc >/dev/null 2>&1 || ! command -v cargo >/dev/null 2>&1 ||
        ! command -v c++ >/dev/null 2>&1; then
-        print_error "Rust, Cargo and a C++ compiler are required; run installers/01_install_dependencies.sh --rust first."
+        print_error "Rust, Cargo and a C++ compiler are required; run installers/01_install_dependencies.sh --rust --build-deps first."
         return 1
     fi
     print_info "Installing whole official NVIDIA SGLang PR 41352 at ${source_commit}..."

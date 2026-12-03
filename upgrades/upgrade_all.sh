@@ -8,7 +8,7 @@ scripts=(
   "upgrade_arcee.sh"
   "upgrade_claude.sh"
   "upgrade_deepseek.sh"
-  "upgrade_gemini.sh"
+  "upgrade_agy.sh" # Antigravity CLI
   "upgrade_grok.sh"
   "upgrade_kimi.sh"
   "upgrade_muse.sh"

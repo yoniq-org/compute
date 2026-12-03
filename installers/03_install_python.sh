@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Script: 03_install_python.sh
-# Purpose: Check and install Python via pyenv and/or standalone uv
+# Purpose: Install Python via pyenv and install or update standalone uv
 
 set -o pipefail
 
@@ -23,10 +23,10 @@ is_valid_python_version_arg() {
     [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 }
 
-PYTHON_DEFAULT_VERSION="3.12.14"
+PYTHON_DEFAULT_VERSION="3.12.16"
 PREFLIGHT=false
 AUTO_YES=false
-INSTALL_UV_SELECTED=false
+INSTALL_UV_SELECTED=true
 UV_ONLY=false
 PYTHON_VERSION_ARG=""
 for arg in "$@"; do
@@ -37,20 +37,23 @@ for arg in "$@"; do
         --uv)
             INSTALL_UV_SELECTED=true
             ;;
+        --no-uv)
+            INSTALL_UV_SELECTED=false
+            ;;
         --uv-only)
-            INSTALL_UV_SELECTED=true
             UV_ONLY=true
             ;;
         --preflight)
             PREFLIGHT=true
             ;;
         -h|--help)
-            echo "Usage: $0 [-y|--auto] [--preflight] [--uv] [python-version]"
+            echo "Usage: $0 [-y|--auto] [--preflight] [--uv|--no-uv] [python-version]"
             echo "       $0 [-y|--auto] [--preflight] --uv-only"
-            echo "  -y, --auto        Automatically accept installation prompts"
+            echo "  -y, --auto        Automatically accept install and update prompts"
             echo "  --preflight       Check prerequisites without installing or changing Python"
-            echo "  --uv              Include uv in automatic installation/checks"
-            echo "  --uv-only         Install/check uv without installing or configuring Python/pyenv"
+            echo "  --uv              Install or update uv alongside Python (default)"
+            echo "  --no-uv           Skip uv and only handle Python"
+            echo "  --uv-only         Install or update uv without configuring Python/pyenv"
             echo "  python-version    Select custom Python version (default: $PYTHON_DEFAULT_VERSION)"
             exit 0
             ;;
@@ -72,6 +75,10 @@ done
 
 if [ "$UV_ONLY" = true ] && [ -n "$PYTHON_VERSION_ARG" ]; then
     print_error "--uv-only cannot be combined with a Python version."
+    exit 1
+fi
+if [ "$UV_ONLY" = true ] && [ "$INSTALL_UV_SELECTED" = false ]; then
+    print_error "--uv-only cannot be combined with --no-uv."
     exit 1
 fi
 
@@ -563,58 +570,58 @@ PY
 }
 
 install_uv() {
-    local install_uv_choice
-
-    if [ "$AUTO_YES" = true ] && [ "$INSTALL_UV_SELECTED" = false ]; then
-        print_info "Skipping uv installation."
-        return 0
-    fi
+    local action="Install"
+    local choice version
 
     print_info "Checking uv..."
     if command -v uv >/dev/null 2>&1; then
-        if uv --version >/dev/null 2>&1; then
-            print_info "✓ uv is installed ($(uv --version))"
+        if ! version=$(uv --version) || [ -z "$version" ]; then
+            print_error "uv is present but --version failed."
+            return 1
+        fi
+        print_info "Installed: $version"
+        action="Update"
+    fi
+
+    if [ "$AUTO_YES" = false ]; then
+        read -r -p "$action uv? (y/n): " choice
+        if [[ ! "$choice" =~ ^[Yy]$ ]]; then
+            print_info "Skipped uv."
             return 0
         fi
-        print_error "uv is present but --version failed."
-        return 1
-    fi
-    print_error "✗ uv is not installed"
-
-    if [ "$AUTO_YES" = true ]; then
-        install_uv_choice="y"
-    else
-        read -r -p "Install uv? (y/n): " install_uv_choice
     fi
 
-    if [[ ! "$install_uv_choice" =~ ^[Yy]$ ]]; then
-        print_info "Skipping uv installation."
-        return 0
-    fi
-
-    print_info "Installing uv..."
-    if command -v curl >/dev/null 2>&1; then
-        if ! (set -o pipefail; curl -fsSL --connect-timeout 10 --max-time 120 https://astral.sh/uv/install.sh | sh); then
-            print_error "Failed to install uv."
-            return 1
-        fi
-    elif command -v wget >/dev/null 2>&1; then
-        if ! (set -o pipefail; wget -qO- --timeout=30 https://astral.sh/uv/install.sh | sh); then
-            print_error "Failed to install uv."
+    if [ "$action" = "Update" ]; then
+        print_info "Updating uv..."
+        if ! uv self update; then
+            print_error "uv self update failed. If a package manager installed uv, use that manager to upgrade it."
             return 1
         fi
     else
-        print_error "Failed to install uv: curl or wget is required."
-        return 1
+        print_info "Installing uv..."
+        if command -v curl >/dev/null 2>&1; then
+            if ! (set -o pipefail; curl -fsSL --connect-timeout 10 --max-time 120 https://astral.sh/uv/install.sh | sh); then
+                print_error "Failed to install uv."
+                return 1
+            fi
+        elif command -v wget >/dev/null 2>&1; then
+            if ! (set -o pipefail; wget -qO- --timeout=30 https://astral.sh/uv/install.sh | sh); then
+                print_error "Failed to install uv."
+                return 1
+            fi
+        else
+            print_error "Failed to install uv: curl or wget is required."
+            return 1
+        fi
+        reload_shell_env
     fi
 
-    reload_shell_env
-    if ! command -v uv >/dev/null 2>&1 || ! uv --version >/dev/null 2>&1; then
-        print_error "uv installer completed but uv is not usable on PATH."
+    if ! version=$(uv --version) || [ -z "$version" ]; then
+        print_error "Could not verify uv on PATH."
         return 1
     fi
-    print_info "✓ uv installed ($(uv --version))"
-    return 0
+    UV_EXPECTED=true
+    print_info "✓ uv ready: $version"
 }
 
 preflight_definition_source() {
@@ -745,7 +752,7 @@ preflight_python() {
 
     # These are only needed when a source build may actually be required.
     for install_tool in make gcc tar xz; do
-        preflight_command "$install_tool" "$SETUP_PLANNED_CORE" || true
+        preflight_command "$install_tool" "${SETUP_PLANNED_BUILD_DEPS:-$SETUP_PLANNED_CORE}" || true
     done
 
     if command -v pyenv >/dev/null 2>&1; then
@@ -812,12 +819,12 @@ if [ "$PREFLIGHT" = true ]; then
     exit $?
 fi
 
+reload_shell_env
+
 if [ "$UV_ONLY" = true ]; then
     install_uv
     exit $?
 fi
-
-reload_shell_env
 
 print_info "Checking pyenv availability..."
 if command -v pyenv >/dev/null 2>&1; then
@@ -1001,11 +1008,8 @@ restore_previous_pyenv_global() {
 }
 
 echo ""
-# Step 3: Check and install uv
-if [ "$INSTALL_UV_SELECTED" = true ] || [ "$AUTO_YES" = false ]; then
-    if [ "$INSTALL_UV_SELECTED" = true ]; then
-        UV_EXPECTED=true
-    fi
+# Step 3: Install or update uv
+if [ "$INSTALL_UV_SELECTED" = true ]; then
     if ! install_uv; then
         ALL_GOOD=false
     fi

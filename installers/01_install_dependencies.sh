@@ -19,13 +19,15 @@ CONFIG_HOME="$(eval echo "~$CONFIG_OWNER_USER")"
 
 remove_legacy_docker_apt_source() {
     local legacy_source="/etc/apt/sources.list.d/docker.list"
+    local -a privilege=()
 
     if [ ! -e "$legacy_source" ]; then
         return 0
     fi
 
     print_info "Removing legacy Docker APT repository definition..."
-    if ! sudo rm -f "$legacy_source"; then
+    if (( EUID != 0 )); then privilege=(sudo); fi
+    if ! "${privilege[@]}" rm -f "$legacy_source"; then
         print_error "Failed to remove legacy Docker APT repository definition: $legacy_source"
         return 1
     fi
@@ -37,11 +39,6 @@ ensure_sudo_installed() {
         return
     fi
 
-    if [ "$(id -u)" -ne 0 ]; then
-        print_error "sudo is required but not installed. Run this script as root or install sudo manually."
-        exit 1
-    fi
-
     if [ "$AUTO_YES" = true ]; then
         INSTALL_SUDO="y"
         print_info "AUTO_YES enabled; installing sudo without prompt"
@@ -51,7 +48,7 @@ ensure_sudo_installed() {
 
     if [[ "$INSTALL_SUDO" =~ ^[Yy]$ ]]; then
         print_info "Installing sudo..."
-        if $PKG_UPDATE_CMD && $PKG_INSTALL_CMD sudo; then
+        if $PKG_INSTALL_CMD sudo; then
             print_info "✓ sudo installed"
         else
             print_error "Failed to install sudo"
@@ -67,9 +64,14 @@ ensure_sudo_installed() {
 AUTO_YES=false
 PREFLIGHT=false
 SELECT_ALL=false
+SELECT_SYSTEM_PACKAGES=false
+SELECT_BASIC_TOOLS=false
+SELECT_BUILD_DEPS=false
 SELECT_DOCKER=false
 SELECT_TMUX=false
+COPY_TMUX_CONF=false
 SELECT_NODE=false
+UPDATE_NVM=false
 SELECT_PNPM=false
 SELECT_BUN=false
 SELECT_GO=false
@@ -79,6 +81,7 @@ SELECT_NEOVIM=false
 SELECTION_MADE=false
 
 NVM_INSTALL_URL="https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.5/install.sh"
+NVM_LATEST_RELEASE_URL="https://api.github.com/repos/nvm-sh/nvm/releases/latest"
 PNPM_INSTALL_URL="https://get.pnpm.io/install.sh"
 PNPM_INSTALL_HOME="${PNPM_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/pnpm}"
 BUN_INSTALL_URL="https://bun.com/install"
@@ -99,19 +102,26 @@ print_usage() {
     echo "  -y, --auto       Automatically accept prompts for enabled sections"
     echo "  --preflight      Check prerequisites without installing or changing files"
     echo "  --all            Enable every optional section"
+    echo "  --system-packages  Upgrade system packages"
+    echo "  --basic-tools      Install basic Linux utilities"
+    echo "  --build-deps       Install missing build dependencies"
     echo "  --docker         Enable Docker Engine installation"
-    echo "  --node           Enable Node.js 24 installation/update"
+    echo "  --node           Enable Node.js 26 installation/update"
+    echo "  --nvm-update     Install/update nvm to latest stable (opt-in, even with --all)"
     echo "  --pnpm           Enable pnpm installation/update"
     echo "  --bun            Enable Bun installation/update"
     echo "  --go             Enable Go installation/update and shell paths"
     echo "  --rust           Enable Rustup installation/update"
     echo "  --zig            Enable Zig installation/update and xz-utils dependency"
     echo "  --neovim         Enable Neovim installation/update and aliases"
-    echo "  --tmux           Enable tmux installation and configuration"
+    echo "  --tmux           Enable tmux installation (with -y, preserve ~/.tmux.conf)"
+    echo "  --tmux-config    Select tmux and copy the provided config to ~/.tmux.conf"
     echo "  -h, --help       Show this help message"
     echo ""
     echo "Without section flags, prompt for every optional section."
-    echo "With -y/--auto and no section flags, run only the basic/core steps."
+    echo "Every install run refreshes the package index before running selected sections."
+    echo "With -y/--auto and no section flags, only the startup steps run."
+    echo "--nvm-update works alone; add --node to also install/update Node.js."
 }
 
 
@@ -120,8 +130,12 @@ for arg in "$@"; do
         -y|--auto) AUTO_YES=true ;;
         --preflight) PREFLIGHT=true ;;
         --all) SELECT_ALL=true; SELECTION_MADE=true ;;
+        --system-packages) SELECT_SYSTEM_PACKAGES=true; SELECTION_MADE=true ;;
+        --basic-tools) SELECT_BASIC_TOOLS=true; SELECTION_MADE=true ;;
+        --build-deps) SELECT_BUILD_DEPS=true; SELECTION_MADE=true ;;
         --docker) SELECT_DOCKER=true; SELECTION_MADE=true ;;
         --node) SELECT_NODE=true; SELECTION_MADE=true ;;
+        --nvm-update) UPDATE_NVM=true; SELECTION_MADE=true ;;
         --pnpm) SELECT_PNPM=true; SELECTION_MADE=true ;;
         --bun) SELECT_BUN=true; SELECTION_MADE=true ;;
         --go) SELECT_GO=true; SELECTION_MADE=true ;;
@@ -129,6 +143,7 @@ for arg in "$@"; do
         --zig) SELECT_ZIG=true; SELECTION_MADE=true ;;
         --neovim) SELECT_NEOVIM=true; SELECTION_MADE=true ;;
         --tmux) SELECT_TMUX=true; SELECTION_MADE=true ;;
+        --tmux-config) SELECT_TMUX=true; COPY_TMUX_CONF=true; SELECTION_MADE=true ;;
         -h|--help)
             print_usage
             exit 0
@@ -142,7 +157,6 @@ for arg in "$@"; do
 done
 
 # Standalone runs offer every optional section; explicit flags narrow the prompts.
-# Keep -y without section flags core-only for setup.sh's minimal installation.
 if [ "$AUTO_YES" = false ] && [ "$SELECTION_MADE" = false ]; then
     SELECT_ALL=true
 fi
@@ -151,6 +165,17 @@ section_selected() {
     local selected="$1"
     [ "$SELECT_ALL" = true ] || [ "$selected" = true ]
 }
+
+confirm_package_action() {
+    local answer
+    [ "$AUTO_YES" = true ] && return 0
+    read -r -p "$1 (y/n): " answer && [[ "$answer" =~ ^[Yy]$ ]]
+}
+
+tmux_config_enabled() {
+    [ "$COPY_TMUX_CONF" = true ] || [ "$AUTO_YES" = false ]
+}
+
 if [ "$PREFLIGHT" = true ] || [ "${SETUP_RECHECK_PREFLIGHT:-0}" = 1 ]; then
     PREFLIGHT_HELPER="$(dirname -- "${BASH_SOURCE[0]}")/preflight.sh"
     if [ ! -r "$PREFLIGHT_HELPER" ]; then
@@ -264,6 +289,28 @@ docker_repository_arch() {
     fi
 }
 
+resolve_nvm_release_metadata() {
+    local release_json="$1"
+    local tag_pattern='"tag_name"[[:space:]]*:[[:space:]]*"(v[0-9]+\.[0-9]+\.[0-9]+)"'
+    local draft_pattern='"draft"[[:space:]]*:[[:space:]]*false[[:space:]]*[,}]'
+    local prerelease_pattern='"prerelease"[[:space:]]*:[[:space:]]*false[[:space:]]*[,}]'
+    local release_tag=""
+
+    NVM_LATEST_VERSION=""
+    NVM_UPDATE_INSTALL_URL=""
+    if [[ ! "$release_json" =~ $tag_pattern ]]; then
+        return 1
+    fi
+    release_tag="${BASH_REMATCH[1]}"
+    if [[ ! "$release_json" =~ $draft_pattern ]] || [[ ! "$release_json" =~ $prerelease_pattern ]]; then
+        return 1
+    fi
+
+    # Use only a validated stable tag from the official release endpoint.
+    NVM_LATEST_VERSION="${release_tag#v}"
+    NVM_UPDATE_INSTALL_URL="https://raw.githubusercontent.com/nvm-sh/nvm/$release_tag/install.sh"
+}
+
 resolve_go_release_metadata() {
     local release_json="$1"
     local arch="$2"
@@ -340,15 +387,21 @@ node_archive_arch() {
     esac
 }
 
-preflight_check_url() {
-    local label="$1"
-    local url="$2"
-
+preflight_fetcher_available() {
     if preflight_can_fetch; then
-        preflight_url "$label" "$url" || :
-    else
-        preflight_defer "$label deferred until curl or wget is installed"
+        return 0
     fi
+    if section_selected "$SELECT_BASIC_TOOLS"; then
+        preflight_defer "$1 deferred until the basic tools step installs curl and wget"
+    else
+        preflight_error "$1 requires curl or wget; install one or select --basic-tools"
+    fi
+    return 1
+}
+
+preflight_check_url() {
+    preflight_fetcher_available "$1" || return 0
+    preflight_url "$1" "$2" || :
 }
 
 PREFLIGHT_FETCH_TEXT=""
@@ -357,10 +410,7 @@ preflight_fetch_metadata() {
     local url="$2"
 
     PREFLIGHT_FETCH_TEXT=""
-    if ! preflight_can_fetch; then
-        preflight_defer "$label deferred until curl or wget is installed"
-        return 1
-    fi
+    preflight_fetcher_available "$label" || return 1
     if ! PREFLIGHT_FETCH_TEXT="$(preflight_fetch "$url")"; then
         preflight_error "$label could not be retrieved; check network access and retry"
         return 1
@@ -442,14 +492,13 @@ preflight_check_disk() {
 }
 
 preflight_check_user_paths() {
-    local path
-    [ -n "$CONFIG_HOME" ] && preflight_writable "$CONFIG_HOME" || :
-    [ -n "$CONFIG_HOME" ] && preflight_writable "$CONFIG_HOME/.bashrc" || :
-    preflight_writable "$HOME" || :
+    if section_selected "$SELECT_NODE" || section_selected "$SELECT_GO" || section_selected "$SELECT_NEOVIM"; then
+        preflight_writable "$CONFIG_HOME/.bashrc" || :
+    fi
     preflight_writable /tmp || :
 
-    if section_selected "$SELECT_NODE"; then
-        preflight_writable "$HOME/.nvm" || :
+    if section_selected "$SELECT_NODE" || [ "$UPDATE_NVM" = true ]; then
+        preflight_writable "${NVM_DIR:-$HOME/.nvm}" || :
     fi
     if section_selected "$SELECT_BUN"; then
         preflight_writable "$HOME/.bun" || :
@@ -458,19 +507,23 @@ preflight_check_user_paths() {
         preflight_writable "$HOME/.cargo" || :
         preflight_writable "$HOME/.rustup" || :
     fi
-    if section_selected "$SELECT_TMUX"; then
-        preflight_writable "$HOME/.tmux.conf" || :
-    fi
 
     if [ "$(id -u)" -eq 0 ]; then
-        for path in /var /usr/local /usr/local/bin /opt; do
-            preflight_writable "$path" || :
-        done
-        if [ "$OS_TYPE" = "ubuntu" ]; then
-            preflight_writable /etc/apt/keyrings || :
-            preflight_writable /etc/apt/sources.list.d || :
-        else
-            preflight_writable /etc/yum.repos.d || :
+        preflight_writable /var || :
+        if section_selected "$SELECT_GO"; then
+            preflight_writable /usr/local || :
+        fi
+        if section_selected "$SELECT_NEOVIM" || section_selected "$SELECT_ZIG"; then
+            preflight_writable /usr/local/bin || :
+            preflight_writable /opt || :
+        fi
+        if section_selected "$SELECT_DOCKER"; then
+            if [ "$OS_TYPE" = "ubuntu" ]; then
+                preflight_writable /etc/apt/keyrings || :
+                preflight_writable /etc/apt/sources.list.d || :
+            else
+                preflight_writable /etc/yum.repos.d || :
+            fi
         fi
     else
         preflight_info "System install paths will be checked through sudo during installation"
@@ -525,25 +578,41 @@ preflight_check_docker() {
     preflight_info "Docker packages will use the upstream repository configured by the selected Docker step"
 }
 
+preflight_check_nvm_update() {
+    preflight_info "Checking latest stable nvm release"
+    preflight_command curl "$planned_curl" || :
+    if ! preflight_fetch_metadata "nvm release metadata" "$NVM_LATEST_RELEASE_URL"; then
+        return 0
+    fi
+    if ! resolve_nvm_release_metadata "$PREFLIGHT_FETCH_TEXT"; then
+        preflight_error "nvm release metadata does not identify a stable version"
+        return 0
+    fi
+    preflight_info "Latest stable nvm release is $NVM_LATEST_VERSION"
+    preflight_check_url "nvm $NVM_LATEST_VERSION installer" "$NVM_UPDATE_INSTALL_URL"
+}
+
 preflight_check_node() {
     local node_arch=""
     local node_index=""
     local node_version=""
 
-    preflight_info "Checking Node.js 24 and nvm prerequisites"
+    preflight_info "Checking Node.js 26 and nvm prerequisites"
+    if [ ! -s "${NVM_DIR:-$HOME/.nvm}/nvm.sh" ] && ! command -v nvm >/dev/null 2>&1; then
+        preflight_command curl "$planned_curl" || :
+    fi
     preflight_check_url "nvm installer" "$NVM_INSTALL_URL"
-    preflight_writable "$HOME/.nvm" || :
     if ! preflight_fetch_metadata "Node.js release index" "$NODE_RELEASE_INDEX_URL"; then
         return 0
     fi
     node_index="$PREFLIGHT_FETCH_TEXT"
-    node_version="$(printf '%s\n' "$node_index" | awk -F '\t' '$1 ~ /^v24\./ { print $1; exit }')"
+    node_version="$(printf '%s\n' "$node_index" | awk -F '\t' '$1 ~ /^v26\./ { print $1; exit }')"
     if [ -z "$node_version" ]; then
-        preflight_error "Node.js 24 is not present in the upstream release index"
+        preflight_error "Node.js 26 is not present in the upstream release index"
         return 0
     fi
     if ! node_arch="$(node_archive_arch)"; then
-        preflight_error "Node.js 24 has no supported archive for architecture $(uname -m)"
+        preflight_error "Node.js 26 has no supported archive for architecture $(uname -m)"
         return 0
     fi
     preflight_check_url "Node.js $node_version $node_arch archive" \
@@ -552,6 +621,7 @@ preflight_check_node() {
 
 preflight_check_pnpm() {
     preflight_info "Checking pnpm prerequisites"
+    preflight_command curl "$planned_curl" || :
     preflight_check_url "pnpm installer" "$PNPM_INSTALL_URL"
     preflight_writable "$PNPM_INSTALL_HOME" || :
     preflight_writable "$PNPM_INSTALL_HOME/bin" || :
@@ -559,6 +629,9 @@ preflight_check_pnpm() {
 
 preflight_check_bun() {
     preflight_info "Checking Bun prerequisites"
+    if ! command -v bun >/dev/null 2>&1 && [ ! -x "$HOME/.bun/bin/bun" ]; then
+        preflight_command curl "$planned_curl" || :
+    fi
     preflight_check_url "Bun installer" "$BUN_INSTALL_URL"
     preflight_writable "$HOME/.bun" || :
 }
@@ -568,6 +641,7 @@ preflight_check_go() {
     local go_json=""
 
     preflight_info "Checking Go release prerequisites"
+    preflight_command curl "$planned_curl" || :
     case "$(uname -m)" in
         x86_64|amd64) go_arch="amd64" ;;
         aarch64|arm64) go_arch="arm64" ;;
@@ -588,6 +662,9 @@ preflight_check_go() {
 
 preflight_check_rust() {
     preflight_info "Checking Rustup prerequisites"
+    if ! command -v rustup >/dev/null 2>&1 && [ ! -x "$HOME/.cargo/bin/rustup" ]; then
+        preflight_command curl "$planned_curl" || :
+    fi
     preflight_check_url "Rustup installer" "$RUSTUP_INSTALL_URL"
     preflight_writable "$HOME/.cargo" || :
     preflight_writable "$HOME/.rustup" || :
@@ -603,8 +680,7 @@ preflight_check_zig() {
         aarch64|arm64) zig_arch="aarch64" ;;
         *) preflight_error "Zig has no supported archive for architecture $(uname -m)"; return 0 ;;
     esac
-    preflight_command tar 1 || :
-    preflight_command sha256sum 1 || :
+    preflight_command curl "$planned_curl" || :
     preflight_command xz 1 || :
     if [ "$OS_TYPE" = "ubuntu" ]; then
         preflight_check_package_candidates xz-utils
@@ -629,10 +705,7 @@ preflight_check_neovim() {
     local found=0
 
     preflight_info "Checking Neovim release prerequisites"
-    preflight_command tar 1 || :
-    if ! preflight_can_fetch; then
-        preflight_defer "Neovim archive checks deferred until curl or wget is installed"
-    else
+    if preflight_fetcher_available "Neovim archive checks"; then
         case "$(uname -m)" in
             x86_64|amd64) nvim_arch="x86_64" ;;
             aarch64|arm64) nvim_arch="arm64" ;;
@@ -656,13 +729,13 @@ preflight_check_neovim() {
             fi
         fi
     fi
-    preflight_writable "$CONFIG_HOME/.bashrc" || :
 }
 
 preflight_check_tmux() {
     local tmux_config_source
     preflight_info "Checking tmux prerequisites"
     preflight_check_package_candidates tmux
+    tmux_config_enabled || return 0
     tmux_config_source="$(dirname -- "${BASH_SOURCE[0]}")/../configs/.tmux.conf"
     if [ ! -r "$tmux_config_source" ]; then
         preflight_error "tmux configuration is missing: $tmux_config_source"
@@ -672,6 +745,7 @@ preflight_check_tmux() {
 
 run_preflight() {
     local os_detected=0
+    local planned_curl=0
 
     preflight_init "01_install_dependencies"
     if detect_os_package_manager; then
@@ -686,24 +760,29 @@ run_preflight() {
     fi
 
     preflight_privileges || :
-    preflight_command df 1 || :
-    preflight_command awk 1 || :
-    preflight_command sed 1 || :
-    preflight_command tar 1 || :
-    preflight_command sha256sum 1 || :
-    preflight_command mktemp 1 || :
-    preflight_command curl 1 || :
-    preflight_command wget 1 || :
-    preflight_check_disk /var 5
-    preflight_check_disk /tmp 1
+    if section_selected "$SELECT_BUILD_DEPS" || section_selected "$SELECT_SYSTEM_PACKAGES"; then
+        preflight_check_disk /var 5
+    fi
+    if section_selected "$SELECT_GO" || section_selected "$SELECT_ZIG" || section_selected "$SELECT_NEOVIM"; then
+        preflight_command tar 0 || :
+        preflight_command mktemp 0 || :
+        preflight_check_disk /tmp 1
+    fi
+    if section_selected "$SELECT_GO" || section_selected "$SELECT_ZIG"; then
+        preflight_command sha256sum 0 || :
+    fi
     preflight_check_user_paths
 
     if [ "$os_detected" -eq 1 ]; then
         configure_dependency_package_lists
         if [ "$OS_TYPE" = "ubuntu" ]; then
             preflight_command apt 0 || :
-            preflight_command dpkg 0 || :
-            preflight_command apt-cache 0 || :
+            if section_selected "$SELECT_BUILD_DEPS"; then
+                preflight_command dpkg-query 0 || :
+            fi
+            if section_selected "$SELECT_DOCKER"; then
+                preflight_command dpkg 0 || :
+            fi
         else
             if command -v dnf &> /dev/null; then
                 preflight_command dnf 0 || :
@@ -712,12 +791,20 @@ run_preflight() {
             fi
             preflight_command rpm 0 || :
         fi
-        preflight_check_package_candidates \
-            "${BASIC_LINUX_ESSENTIALS[@]}" \
-            "${CORE_BUILD_DEPENDENCIES[@]}"
+        if section_selected "$SELECT_BASIC_TOOLS"; then
+            planned_curl=1
+            preflight_check_package_candidates "${BASIC_LINUX_ESSENTIALS[@]}"
+        fi
+        if [ "$OS_TYPE" = "ubuntu" ] && section_selected "$SELECT_DOCKER"; then
+            planned_curl=1
+        fi
+        if section_selected "$SELECT_BUILD_DEPS"; then
+            preflight_check_package_candidates "${CORE_BUILD_DEPENDENCIES[@]}"
+        fi
     fi
 
     if section_selected "$SELECT_DOCKER"; then preflight_check_docker || :; fi
+    if [ "$UPDATE_NVM" = true ]; then preflight_check_nvm_update || :; fi
     if section_selected "$SELECT_NODE"; then preflight_check_node || :; fi
     if section_selected "$SELECT_PNPM"; then preflight_check_pnpm || :; fi
     if section_selected "$SELECT_BUN"; then preflight_check_bun || :; fi
@@ -760,215 +847,99 @@ else
     print_info "✓ $OS_NAME $OS_VERSION_ID detected"
 fi
 
+if (( EUID != 0 )) && ! command -v sudo >/dev/null 2>&1; then
+    print_error "sudo is required but not installed. Run this script as root or install sudo manually."
+    exit 1
+fi
+
+# Repair conflicting legacy Docker sources before the first apt command.
+if [ "$OS_TYPE" = ubuntu ] && [ -e /etc/apt/sources.list.d/docker.sources ]; then
+    remove_legacy_docker_apt_source || exit 1
+fi
+
+print_info "Refreshing the package index..."
+if ! $PKG_UPDATE_CMD; then
+    print_error "Failed to refresh the package index"
+    exit 1
+fi
 ensure_sudo_installed
 
-# Repair the conflicting state left by an interrupted migration from Docker's
-# legacy docker.list definition before the first apt command reads the sources.
-if [ "$OS_TYPE" = "ubuntu" ] && [ -e /etc/apt/sources.list.d/docker.sources ]; then
-    if ! remove_legacy_docker_apt_source; then
-        exit 1
-    fi
-fi
-
-# Update system packages
-if [ "$AUTO_YES" = true ]; then
-    UPDATE_SYSTEM="y"
-else
-    read -p "Update system packages (package manager update)? (y/n): " UPDATE_SYSTEM
-fi
-
-if [[ "$UPDATE_SYSTEM" =~ ^[Yy]$ ]]; then
-    print_info "Updating system packages..."
-    $PKG_UPDATE_CMD
-    if [ $? -ne 0 ]; then
-        print_error "Failed to update packages"
-        exit 1
-    fi
-    print_info "✓ System packages updated"
-else
-    print_info "Skipped system update"
-fi
-
-echo ""
-
-# Upgrade system packages
-if [ "$AUTO_YES" = true ]; then
-    UPGRADE_SYSTEM="y"
-else
-    read -p "Upgrade system packages (package manager upgrade)? This may take a while. (y/n): " UPGRADE_SYSTEM
-fi
-
-if [[ "$UPGRADE_SYSTEM" =~ ^[Yy]$ ]]; then
+if section_selected "$SELECT_SYSTEM_PACKAGES" && confirm_package_action "Upgrade system packages? This may take a while."; then
     print_info "Upgrading system packages..."
-    $PKG_UPGRADE_CMD
-    if [ $? -ne 0 ]; then
-        print_error "Failed to upgrade packages"
+    if ! $PKG_UPGRADE_CMD; then
+        print_error "Failed to upgrade system packages"
         exit 1
     fi
     print_info "✓ System packages upgraded"
-else
-    print_info "Skipped system upgrade"
 fi
 
-echo ""
-
-# Basic Linux essentials installed after upgrades to keep tooling current
-if [ "$AUTO_YES" = true ]; then
-    INSTALL_BASICS="y"
-else
-    read -p "Install basic Linux essentials (${BASIC_LINUX_ESSENTIALS[*]})? (y/n): " INSTALL_BASICS
-fi
-
-if [[ "$INSTALL_BASICS" =~ ^[Yy]$ ]]; then
+if section_selected "$SELECT_BASIC_TOOLS" && confirm_package_action "Install basic Linux essentials (${BASIC_LINUX_ESSENTIALS[*]})?"; then
     print_info "Installing basic Linux essentials..."
-    if $PKG_INSTALL_CMD "${BASIC_LINUX_ESSENTIALS[@]}"; then
-        print_info "✓ Basic Linux essentials installed"
-    else
+    if ! $PKG_INSTALL_CMD "${BASIC_LINUX_ESSENTIALS[@]}"; then
         print_error "Failed to install basic Linux essentials"
         exit 1
     fi
-else
-    print_info "Skipped installing basic Linux essentials"
+    print_info "✓ Basic Linux essentials installed"
 fi
 
-echo ""
+install_build_dependencies() {
+    local pkg available_space gcc_version
+    local -a missing=()
 
-# Core/build dependencies for ML and Python package compilation
-
-print_info "Checking core/build dependencies..."
-MISSING_CORE_BUILD_DEPENDENCIES=()
-for pkg in "${CORE_BUILD_DEPENDENCIES[@]}"; do
-    if [ "$OS_TYPE" = "ubuntu" ]; then
-        if dpkg -l 2>/dev/null | grep -q "^ii  $pkg"; then
-            print_info "  ✓ $pkg"
-        else
-            print_error "  ✗ $pkg"
-            MISSING_CORE_BUILD_DEPENDENCIES+=("$pkg")
-        fi
-    else
-        if rpm -q "$pkg" &> /dev/null; then
-            print_info "  ✓ $pkg"
-        else
-            print_error "  ✗ $pkg"
-            MISSING_CORE_BUILD_DEPENDENCIES+=("$pkg")
-        fi
-    fi
-done
-
-CORE_BUILD_DEPENDENCIES_MISSING_COUNT=${#MISSING_CORE_BUILD_DEPENDENCIES[@]}
-if [ $CORE_BUILD_DEPENDENCIES_MISSING_COUNT -gt 0 ]; then
-    print_warning "Missing ${CORE_BUILD_DEPENDENCIES_MISSING_COUNT} core/build dependencies: ${MISSING_CORE_BUILD_DEPENDENCIES[*]}"
-else
-    print_info "All core/build dependencies already installed."
-fi
-
-INSTALL_CORE_BUILD_DEPENDENCIES="n"
-if [ $CORE_BUILD_DEPENDENCIES_MISSING_COUNT -gt 0 ]; then
-    if [ "$AUTO_YES" = true ]; then
-        INSTALL_CORE_BUILD_DEPENDENCIES="y"
-    else
-        read -p "Install missing core/build dependencies? (y/n): " INSTALL_CORE_BUILD_DEPENDENCIES
-    fi
-fi
-
-if [[ "$INSTALL_CORE_BUILD_DEPENDENCIES" =~ ^[Yy]$ ]]; then
-    AVAILABLE_SPACE=$(df -BG /var | awk 'NR==2 {print $4}' | sed 's/G//')
-    if [ "$AVAILABLE_SPACE" -lt 5 ]; then
-        print_error "Low disk space: ${AVAILABLE_SPACE}GB available on /var"
-        print_error "At least 5GB recommended for package installation"
-        if [ -n "$PKG_CLEAN_CMD" ]; then
-            print_info "Free up space with: $PKG_CLEAN_CMD"
-        fi
-        exit 1
-    fi
-
-    if [ "$AVAILABLE_SPACE" -lt 10 ]; then
-        if [ "$AUTO_YES" = true ]; then
-            CLEAN_CACHE="y"
-        else
-            print_warning "Low disk space (${AVAILABLE_SPACE}GB). Clean package cache to free space?"
-            read -p "Clean package cache? (y/n): " CLEAN_CACHE
-        fi
-
-        if [[ "$CLEAN_CACHE" =~ ^[Yy]$ ]]; then
-            print_info "Cleaning package cache to free space..."
-            if [ -n "$PKG_CLEAN_CMD" ]; then
-                $PKG_CLEAN_CMD
-            else
-                print_warning "No package cache clean command available for this OS"
+    print_info "Checking core/build dependencies..."
+    for pkg in "${CORE_BUILD_DEPENDENCIES[@]}"; do
+        if [ "$OS_TYPE" = ubuntu ]; then
+            if [ "$(dpkg-query -W -f='${db:Status-Status}' "$pkg" 2>/dev/null)" = installed ]; then
+                continue
             fi
-        else
-            print_warning "Proceeding without cleaning package cache - installation may fail if space runs out"
+        elif rpm -q "$pkg" >/dev/null 2>&1; then
+            continue
         fi
+        missing+=("$pkg")
+    done
+
+    if (( ${#missing[@]} == 0 )); then
+        print_info "All core/build dependencies already installed."
+        return 0
+    fi
+    print_warning "Missing core/build dependencies: ${missing[*]}"
+    if ! confirm_package_action "Install missing core/build dependencies?"; then
+        print_info "Skipped installing core/build dependencies"
+        return 0
     fi
 
-    print_info "Updating package index before installing core/build dependencies..."
-    if ! $PKG_UPDATE_CMD; then
-        print_error "Package update failed - check your internet connection and disk space"
-        exit 1
+    available_space=$(df -BG /var | awk 'NR==2 {sub(/G$/, "", $4); print $4}')
+    if [ "$available_space" -lt 5 ]; then
+        print_error "At least 5GB free on /var is required; ${available_space}GB available"
+        print_info "Free up space with: $PKG_CLEAN_CMD"
+        return 1
+    fi
+    if [ "$available_space" -lt 10 ] && confirm_package_action "Only ${available_space}GB free on /var. Clean the package cache?"; then
+        $PKG_CLEAN_CMD
     fi
 
     print_info "Installing missing core/build dependencies..."
-    if $PKG_INSTALL_CMD "${MISSING_CORE_BUILD_DEPENDENCIES[@]}"; then
-        print_info "✓ Core/build dependencies installed"
-    else
+    if ! $PKG_INSTALL_CMD "${missing[@]}"; then
         print_error "Failed to install some core/build dependencies"
-        exit 1
+        return 1
     fi
+    print_info "✓ Core/build dependencies installed"
 
-    print_info "Checking gcc/g++ version compatibility..."
-    if command -v gcc &> /dev/null; then
-        GCC_VERSION=$(gcc --version | head -1 | grep -oE '[0-9]+' | head -1)
-        print_info "Detected gcc-$GCC_VERSION"
-
-        if command -v g++-$GCC_VERSION &> /dev/null; then
-            print_info "✓ g++-$GCC_VERSION already available"
-        else
-            if [ "$AUTO_YES" = true ]; then
-                INSTALL_GPP="y"
-            else
-                read -p "Install g++-$GCC_VERSION to match gcc-$GCC_VERSION? (y/n): " INSTALL_GPP
-            fi
-
-            if [[ "$INSTALL_GPP" =~ ^[Yy]$ ]]; then
-                if [ "$OS_TYPE" = "ubuntu" ]; then
-                    print_info "Installing g++-$GCC_VERSION to match gcc-$GCC_VERSION..."
-                    if $PKG_INSTALL_CMD "g++-$GCC_VERSION"; then
-                        print_info "✓ g++-$GCC_VERSION installed"
-
-                        if [ "$AUTO_YES" = true ]; then
-                            SET_DEFAULT="y"
-                        else
-                            read -p "Set g++-$GCC_VERSION as default g++ compiler? (y/n): " SET_DEFAULT
-                        fi
-
-                        if [[ "$SET_DEFAULT" =~ ^[Yy]$ ]]; then
-                            if sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-$GCC_VERSION 100; then
-                                print_info "✓ Set g++-$GCC_VERSION as default g++ compiler"
-                            else
-                                print_error "Could not set g++-$GCC_VERSION as default"
-                                exit 1
-                            fi
-                        else
-                            print_info "Skipped setting g++-$GCC_VERSION as default"
-                        fi
-                    else
-                        print_error "Could not install g++-$GCC_VERSION"
-                        exit 1
-                    fi
-                else
-                    print_info "✓ gcc-c++ package provides matching g++ version on RHEL-compatible systems"
-                fi
-            else
-                print_warning "Skipped g++-$GCC_VERSION installation - CUDA compilation may fail"
+    if [ "$OS_TYPE" = ubuntu ] && command -v gcc >/dev/null; then
+        gcc_version=$(gcc -dumpversion | cut -d. -f1)
+        if ! command -v "g++-$gcc_version" >/dev/null && confirm_package_action "Install g++-$gcc_version to match gcc-$gcc_version?"; then
+            $PKG_INSTALL_CMD "g++-$gcc_version" || return 1
+            if confirm_package_action "Set g++-$gcc_version as default g++ compiler?"; then
+                sudo update-alternatives --install /usr/bin/g++ g++ "/usr/bin/g++-$gcc_version" 100 || return 1
             fi
         fi
     fi
-else
-    if [ $CORE_BUILD_DEPENDENCIES_MISSING_COUNT -gt 0 ]; then
-        print_info "Skipped installing core/build dependencies"
-    fi
+}
+
+if section_selected "$SELECT_BUILD_DEPS"; then
+    install_build_dependencies || exit 1
 fi
+
 if [ "${SETUP_RECHECK_PREFLIGHT:-0}" = 1 ]; then
     print_info "Rechecking deferred prerequisites after core/basic packages..."
     # Core tools and package indexes now exist; no unresolved source/package
@@ -1109,7 +1080,7 @@ fi
 
 echo ""
 
-# Install Node.js 24 through nvm, installing nvm first when needed
+# Install Node.js 26 through nvm, installing nvm first when needed
 
 load_nvm() {
     export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
@@ -1118,6 +1089,68 @@ load_nvm() {
     fi
     command -v nvm &> /dev/null
 }
+
+update_nvm() {
+    local current_version=""
+    local release_json=""
+    local install_answer="n"
+
+    if ! command -v curl &> /dev/null; then
+        print_error "curl not found - install basic Linux essentials before updating nvm"
+        return 1
+    fi
+    if load_nvm; then
+        current_version="$(nvm --version 2>/dev/null)"
+        if [[ ! "$current_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            print_error "Could not determine the installed nvm version; refusing to replace it"
+            return 1
+        fi
+    fi
+
+    print_info "Checking latest stable nvm release..."
+    if ! release_json="$(curl -q -fsSL --connect-timeout 10 --max-time 60 "$NVM_LATEST_RELEASE_URL")"; then
+        print_error "Could not retrieve the latest nvm release; check network access/GitHub rate limits and retry"
+        return 1
+    fi
+    if ! resolve_nvm_release_metadata "$release_json"; then
+        print_error "nvm release metadata does not identify a stable version"
+        return 1
+    fi
+
+    if [ -n "$current_version" ]; then
+        print_info "Installed nvm: $current_version; latest stable: $NVM_LATEST_VERSION"
+        if [ "$(printf '%s\n' "$current_version" "$NVM_LATEST_VERSION" | sort -V | tail -n1)" = "$current_version" ]; then
+            print_info "nvm is already current or newer; skipping update"
+            return 0
+        fi
+    fi
+
+    if [ "$AUTO_YES" = true ]; then
+        install_answer="y"
+    else
+        read -r -p "Install/update nvm to $NVM_LATEST_VERSION? (y/n): " install_answer
+    fi
+    if [[ ! "$install_answer" =~ ^[Yy]$ ]]; then
+        print_info "Skipped nvm installation/update"
+        return 0
+    fi
+
+    print_info "Installing/updating nvm to $NVM_LATEST_VERSION..."
+    # Pin the discovered release and leave Node installation to --node.
+    if ! (set -o pipefail; curl -q -fsSL --connect-timeout 10 --max-time 60 "$NVM_UPDATE_INSTALL_URL" | NVM_INSTALL_VERSION="v$NVM_LATEST_VERSION" NODE_VERSION="" bash); then
+        print_error "Failed to install or update nvm"
+        return 1
+    fi
+    if ! load_nvm || [ "$(nvm --version 2>/dev/null)" != "$NVM_LATEST_VERSION" ]; then
+        print_error "nvm installation verification failed: expected $NVM_LATEST_VERSION"
+        return 1
+    fi
+    print_info "✓ nvm ready: $NVM_LATEST_VERSION"
+}
+
+if [ "$UPDATE_NVM" = true ]; then
+    update_nvm || exit 1
+fi
 
 if section_selected "$SELECT_NODE"; then
     NVM_AVAILABLE=false
@@ -1128,9 +1161,9 @@ if section_selected "$SELECT_NODE"; then
     if [ "$AUTO_YES" = true ]; then
         INSTALL_NODE="y"
     elif [ "$NVM_AVAILABLE" = true ]; then
-        read -r -p "Install/update Node.js 24 with nvm? (y/n): " INSTALL_NODE
+        read -r -p "Install/update Node.js 26 with nvm? (y/n): " INSTALL_NODE
     else
-        read -r -p "Install nvm and Node.js 24? (y/n): " INSTALL_NODE
+        read -r -p "Install nvm and Node.js 26? (y/n): " INSTALL_NODE
     fi
 
     if [[ "$INSTALL_NODE" =~ ^[Yy]$ ]]; then
@@ -1156,9 +1189,9 @@ if section_selected "$SELECT_NODE"; then
         fi
 
         CURRENT_NVM_NODE="$(nvm current 2>/dev/null || true)"
-        print_info "Installing/updating Node.js 24..."
-        if ! nvm install 24; then
-            print_error "Failed to install or update Node.js 24"
+        print_info "Installing/updating Node.js 26..."
+        if ! nvm install 26; then
+            print_error "Failed to install or update Node.js 26"
             exit 1
         fi
 
@@ -1170,8 +1203,8 @@ if section_selected "$SELECT_NODE"; then
             fi
         fi
 
-        if ! nvm alias default 24; then
-            print_error "Failed to set Node.js 24 as the nvm default"
+        if ! nvm alias default 26; then
+            print_error "Failed to set Node.js 26 as the nvm default"
             exit 1
         fi
 
@@ -1226,8 +1259,8 @@ EOF
         hash -r 2>/dev/null || true
 
         NODE_VERSION="$(node -v 2>/dev/null)"
-        if [[ "$NODE_VERSION" != v24.* ]]; then
-            print_error "Node.js installation verification failed: expected v24, got ${NODE_VERSION:-no version}"
+        if [[ "$NODE_VERSION" != v26.* ]]; then
+            print_error "Node.js installation verification failed: expected v26, got ${NODE_VERSION:-no version}"
             exit 1
         fi
 
@@ -1908,14 +1941,14 @@ EOF
     fi
 fi
 
-# Install tmux and copy its configuration
+# Install tmux and optionally copy its configuration
 if section_selected "$SELECT_TMUX"; then
     TMUX_ALREADY_AVAILABLE=false
     if command -v tmux &> /dev/null; then
         TMUX_ALREADY_AVAILABLE=true
     fi
 
-    if [ "$AUTO_YES" = true ]; then
+    if [ "$AUTO_YES" = true ] || [ "$COPY_TMUX_CONF" = true ]; then
         SETUP_TMUX="y"
     elif [ "$TMUX_ALREADY_AVAILABLE" = true ]; then
         read -r -p "Copy the provided tmux config? (y/n): " SETUP_TMUX
@@ -1935,7 +1968,9 @@ if section_selected "$SELECT_TMUX"; then
 
         TMUX_CONFIG_SOURCE="$(dirname "$0")/../configs/.tmux.conf"
         TMUX_CONFIG_TARGET="$HOME/.tmux.conf"
-        if [ -f "$TMUX_CONFIG_SOURCE" ]; then
+        if ! tmux_config_enabled; then
+            print_info "Skipped copying the tmux config"
+        elif [ -f "$TMUX_CONFIG_SOURCE" ]; then
             if cp "$TMUX_CONFIG_SOURCE" "$TMUX_CONFIG_TARGET"; then
                 print_info "✓ tmux config copied to $TMUX_CONFIG_TARGET"
             else

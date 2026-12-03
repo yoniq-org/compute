@@ -1,6 +1,6 @@
 #!/bin/bash
 # Script: 04_install_coding_clis.sh
-# Purpose: Install coding CLIs
+# Purpose: Install or update selected coding CLIs
 
 set -o pipefail
 
@@ -20,24 +20,26 @@ CONFIG_HOME="$(eval echo "~$CONFIG_OWNER_USER")"
 
 # Keep every upstream source and package specification in one place.  The
 # preflight path uses these same values as the installation path.
-NAC_INSTALL_URL="https://raw.githubusercontent.com/arcee-ai/nac/main/scripts/install.sh"
-CLAUDE_INSTALL_URL="https://claude.ai/install.sh"
+declare -A CLI_INSTALL_URL=(
+    [arcee]="https://raw.githubusercontent.com/arcee-ai/nac/main/scripts/install.sh"
+    [claude]="https://claude.ai/install.sh"
+    [agy]="https://antigravity.google/cli/install.sh"
+    [grok]="https://x.ai/cli/install.sh"
+    [kimi]="https://code.kimi.com/kimi-code/install.sh"
+    [muse]="https://dev.meta.ai/install.sh"
+    [mimo]="https://mimo.xiaomi.com/install"
+    [mcode]="https://filecdn.minimax.chat/public/install.sh"
+    [omp]="https://omp.sh/install"
+    [codex]="https://chatgpt.com/codex/install.sh"
+    [opencode]="https://opencode.ai/install"
+    [prime]="https://app.primeintellect.ai/prime-agent/install.sh"
+    [qwen]="https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh"
+)
 DEEPSEEK_PACKAGE="@deepseek-ai/dsh"
 DEEPSEEK_PACKAGE_METADATA_URL="https://registry.npmjs.org/@deepseek-ai%2fdsh/latest"
-GROK_INSTALL_URL="https://x.ai/cli/install.sh"
-KIMI_INSTALL_URL="https://code.kimi.com/kimi-code/install.sh"
-MUSE_INSTALL_URL="https://dev.meta.ai/install.sh"
-MIMO_INSTALL_URL="https://mimo.xiaomi.com/install"
-MCODE_INSTALL_URL="https://filecdn.minimax.chat/public/install.sh"
-OMP_INSTALL_URL="https://omp.sh/install"
-CODEX_INSTALL_URL="https://chatgpt.com/codex/install.sh"
-OPENCODE_INSTALL_URL="https://opencode.ai/install"
-PRIME_INSTALL_URL="https://app.primeintellect.ai/prime-agent/install.sh"
-QWEN_INSTALL_URL="https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh"
-GEMINI_PACKAGE="@google/gemini-cli"
-GEMINI_PACKAGE_METADATA_URL="https://registry.npmjs.org/@google%2fgemini-cli/latest"
 PI_PACKAGE="@earendil-works/pi-coding-agent"
 PI_PACKAGE_METADATA_URL="https://registry.npmjs.org/@earendil-works%2fpi-coding-agent/latest"
+QWEN_PACKAGE="@qwen-code/qwen-code"
 
 prompt_yes_no() {
     local result_var="$1"
@@ -59,11 +61,9 @@ load_nvm_node() {
 
     export NVM_DIR="${NVM_DIR:-$CONFIG_HOME/.nvm}"
     if [ -s "$NVM_DIR/nvm.sh" ]; then
-        # Sourcing nvm only changes this shell's environment.  The normal
-        # installer keeps the existing behavior of selecting Node 24 first.
         . "$NVM_DIR/nvm.sh"
         if ! command -v node &> /dev/null || ! command -v npm &> /dev/null; then
-            nvm use 24 >/dev/null 2>&1 || nvm use node >/dev/null 2>&1 || true
+            nvm use 26 >/dev/null 2>&1 || nvm use node >/dev/null 2>&1 || true
         fi
     fi
 }
@@ -83,7 +83,7 @@ SELECT_ALL=false
 SELECT_ARCEE=false
 SELECT_CLAUDE=false
 SELECT_DEEPSEEK=false
-SELECT_GEMINI=false
+SELECT_AGY=false
 SELECT_GROK=false
 SELECT_KIMI=false
 SELECT_MUSE=false
@@ -99,13 +99,13 @@ SELECTION_MADE=false
 
 print_usage() {
     echo "Usage: $0 [-y|--auto] [--preflight] (--all | CLI flags...)"
-    echo "  -y, --auto  Automatically install selected CLIs"
+    echo "  -y, --auto  Automatically install or update selected CLIs"
     echo "  --preflight Check selected CLIs without installing or changing config"
     echo "  --all       Select every coding CLI"
     echo "  --arcee     Select Arcee nac"
     echo "  --claude    Select Claude Code"
     echo "  --deepseek  Select DeepSeek Harness"
-    echo "  --gemini    Select Gemini CLI"
+    echo "  --agy       Select Antigravity CLI"
     echo "  --grok      Select Grok Build"
     echo "  --kimi      Select Kimi Code"
     echo "  --muse      Select Meta Muse Code"
@@ -128,7 +128,7 @@ for arg in "$@"; do
         --arcee) SELECT_ARCEE=true; SELECTION_MADE=true ;;
         --claude) SELECT_CLAUDE=true; SELECTION_MADE=true ;;
         --deepseek) SELECT_DEEPSEEK=true; SELECTION_MADE=true ;;
-        --gemini) SELECT_GEMINI=true; SELECTION_MADE=true ;;
+        --agy) SELECT_AGY=true; SELECTION_MADE=true ;;
         --grok) SELECT_GROK=true; SELECTION_MADE=true ;;
         --kimi) SELECT_KIMI=true; SELECTION_MADE=true ;;
         --muse) SELECT_MUSE=true; SELECTION_MADE=true ;;
@@ -163,27 +163,12 @@ section_selected() {
     [ "$SELECT_ALL" = true ] || [ "$selected" = true ]
 }
 
-curl_cli_selected() {
-    section_selected "$SELECT_ARCEE" ||
-        section_selected "$SELECT_CLAUDE" ||
-        section_selected "$SELECT_GROK" ||
-        section_selected "$SELECT_KIMI" ||
-        section_selected "$SELECT_MUSE" ||
-        section_selected "$SELECT_MIMO" ||
-        section_selected "$SELECT_MCODE" ||
-        section_selected "$SELECT_OMP" ||
-        section_selected "$SELECT_CODEX" ||
-        section_selected "$SELECT_OPENCODE" ||
-        section_selected "$SELECT_PRIME" ||
-        section_selected "$SELECT_QWEN"
-}
-
-CLI_KEYS=(arcee claude deepseek gemini grok kimi muse mimo mcode omp codex opencode pi prime qwen)
+CLI_KEYS=(arcee claude deepseek agy grok kimi muse mimo mcode omp codex opencode pi prime qwen)
 CLI_LABELS=(
     "Arcee nac"
     "Claude Code"
     "DeepSeek Harness"
-    "Gemini CLI"
+    "Antigravity CLI"
     "Grok Build"
     "Kimi Code"
     "Meta Muse Code"
@@ -215,7 +200,7 @@ cli_selected_by_key() {
         arcee) section_selected "$SELECT_ARCEE" ;;
         claude) section_selected "$SELECT_CLAUDE" ;;
         deepseek) section_selected "$SELECT_DEEPSEEK" ;;
-        gemini) section_selected "$SELECT_GEMINI" ;;
+        agy) section_selected "$SELECT_AGY" ;;
         grok) section_selected "$SELECT_GROK" ;;
         kimi) section_selected "$SELECT_KIMI" ;;
         muse) section_selected "$SELECT_MUSE" ;;
@@ -231,6 +216,78 @@ cli_selected_by_key() {
     esac
 }
 
+# Known installation locations are also checked when setup runs in a fresh shell.
+declare -A CLI_BINARY_PATH=(
+    [arcee]="${INSTALL_DIR:-$HOME/.local/bin}/nac-web"
+    [claude]="$HOME/.local/bin/claude"
+    [deepseek]="$HOME/.local/bin/dsh"
+    [agy]="$HOME/.local/bin/agy"
+    [grok]="${GROK_BIN_DIR:-$HOME/.grok/bin}/grok"
+    [kimi]="${KIMI_INSTALL_DIR:-$HOME/.kimi-code}/bin/kimi"
+    [muse]="${MUSE_INSTALL_DIR:-$HOME/.local/bin}/muse"
+    [mimo]="$HOME/.mimocode/bin/mimo"
+    [mcode]="${MCODE_INSTALL_DIR:-$HOME/.minimax-code}/bin/mcode"
+    [omp]="${PI_INSTALL_DIR:-$HOME/.local/bin}/omp"
+    [codex]="${CODEX_INSTALL_DIR:-$HOME/.local/bin}/codex"
+    [opencode]="$HOME/.opencode/bin/opencode"
+    [pi]="$HOME/.local/bin/pi"
+    [prime]="${PRIME_AGENT_RUST_PREFIX:-$HOME/.local}/bin/prime-agent"
+    [qwen]="${QWEN_INSTALL_BIN_DIR:-${QWEN_INSTALL_ROOT:-$HOME/.local}/bin}/qwen"
+)
+OMP_BUN_BIN_DIR="${BUN_INSTALL_BIN:-${BUN_INSTALL:-$HOME/.bun}/bin}"
+
+find_cli_binary() {
+    local key="$1" path name prefix found
+    path="${CLI_BINARY_PATH[$key]}"
+    name="${path##*/}"
+    if found=$(type -P "$name") && [[ -f "$found" && -x "$found" ]]; then
+        printf '%s\n' "$found"
+        return 0
+    fi
+    if [[ ! -f "$path" || ! -x "$path" ]]; then
+        case "$key" in
+            omp) path="$OMP_BUN_BIN_DIR/omp" ;;
+            pi|deepseek)
+                prefix=$(npm prefix --global 2>/dev/null) || return 1
+                [[ -n "$prefix" ]] || return 1
+                path="$prefix/bin/$name"
+                ;;
+        esac
+    fi
+    [[ -f "$path" && -x "$path" ]] || return 1
+    printf '%s\n' "$path"
+}
+
+qwen_update_method() {
+    local real_binary npm_root
+    real_binary=$(readlink -f -- "$1") || return 1
+    if [[ "$real_binary" != */node_modules/@qwen-code/qwen-code/* ]]; then
+        echo native
+    elif ! npm_root=$(npm root --global 2>/dev/null) || [[ -z "$npm_root" ]]; then
+        echo no-npm
+    else
+        npm_root=$(readlink -f -- "$npm_root") || return 1
+        if [[ "$real_binary" == "$npm_root/$QWEN_PACKAGE/"* ]]; then
+            echo npm
+        else
+            echo unowned
+        fi
+    fi
+}
+
+cli_method() {
+    local key="$1" binary="$2"
+    if [[ "$key" == deepseek || ( "$key" == pi && -z "$binary" ) ]]; then
+        echo npm
+    elif [[ -z "$binary" || "$key" == muse || "$key" == mcode ]]; then
+        echo installer
+    elif [[ "$key" == qwen ]]; then
+        qwen_update_method "$binary"
+    else
+        echo native
+    fi
+}
+
 normalise_planned_flag() {
     case "${1:-0}" in
         1|true|TRUE|yes|YES|y|Y) echo 1 ;;
@@ -239,171 +296,77 @@ normalise_planned_flag() {
 }
 
 run_preflight() {
-    local planned_core planned_node curl_checked=false curl_unusable=false
+    local planned_core planned_node planned_bun
+    local curl_checked=false curl_ready=false npm_checked=false
+    local index key label binary method shebang
     planned_core="$(normalise_planned_flag "${SETUP_PLANNED_CORE:-0}")"
     planned_node="$(normalise_planned_flag "${SETUP_PLANNED_NODE:-0}")"
+    planned_bun="$(normalise_planned_flag "${SETUP_PLANNED_BUN:-0}")"
 
     if [ ! -r "$SCRIPT_DIR/preflight.sh" ]; then
         print_error "Shared preflight helper not found: $SCRIPT_DIR/preflight.sh"
         return 1
     fi
-    if ! . "$(dirname -- "${BASH_SOURCE[0]}")/preflight.sh"; then
+    if ! . "$SCRIPT_DIR/preflight.sh"; then
         print_error "Failed to load shared preflight helper: $SCRIPT_DIR/preflight.sh"
         return 1
     fi
     preflight_init "Coding CLIs"
-    preflight_info "Checking selected coding CLI prerequisites and upstream sources"
+    preflight_info "Checking prerequisites for selected CLI installs and updates"
 
-    # Resolve an already-installed nvm Node without installing anything or
-    # touching shell startup files.  This makes a usable nvm Node visible to
-    # the checks below when the caller's shell has not loaded nvm yet.
-    if section_selected "$SELECT_DEEPSEEK" ||
-       section_selected "$SELECT_GEMINI" ||
-       section_selected "$SELECT_PI" ||
-       section_selected "$SELECT_PRIME"; then
-        if { ! command_usable node || [ "$planned_node" = 1 ]; } &&
+    # Use the Node selection that setup plans to activate, if it already exists.
+    if section_selected "$SELECT_DEEPSEEK" || section_selected "$SELECT_PI" ||
+       section_selected "$SELECT_PRIME" || section_selected "$SELECT_QWEN"; then
+        if { ! command_usable node || ! command_usable npm || [ "$planned_node" = 1 ]; } &&
            [ -s "${NVM_DIR:-$CONFIG_HOME/.nvm}/nvm.sh" ]; then
             export NVM_DIR="${NVM_DIR:-$CONFIG_HOME/.nvm}"
             . "$NVM_DIR/nvm.sh" >/dev/null 2>&1 || true
-            if command -v nvm >/dev/null 2>&1; then
-                nvm use 24 >/dev/null 2>&1 || nvm use node >/dev/null 2>&1 || true
+            if [ "$planned_node" = 1 ] && command -v nvm >/dev/null 2>&1; then
+                nvm use 26 >/dev/null 2>&1 || true
             fi
         fi
     fi
 
-    local node_present=false npm_present=false
-    if command -v node >/dev/null 2>&1; then node_present=true; fi
-    if command -v npm >/dev/null 2>&1; then npm_present=true; fi
-    if section_selected "$SELECT_DEEPSEEK" ||
-       section_selected "$SELECT_GEMINI" ||
-       section_selected "$SELECT_PI" ||
-       section_selected "$SELECT_PRIME"; then
-        preflight_command node "$planned_node"
-        if [ "$node_present" = true ]; then
-            if ! node --version >/dev/null 2>&1; then
-                if [ "$planned_node" = 1 ]; then
-                    preflight_defer "Existing Node.js is not usable; planned Node.js 24 will replace it"
-                else
-                    preflight_error "Node.js is present but cannot execute"
-                fi
-            else
-                preflight_info "Node.js is usable"
-            fi
-        elif [ "$planned_node" = 1 ]; then
-            preflight_defer "Node.js will be provided by the planned dependency stage"
+    preflight_check_cli_tool() {
+        local tool="$1" planned="$2"
+        if command_usable "$tool"; then
+            preflight_info "$tool is usable"
+            return 0
         fi
-    fi
-
-    if section_selected "$SELECT_DEEPSEEK" ||
-       section_selected "$SELECT_GEMINI" ||
-       section_selected "$SELECT_PI" ||
-       section_selected "$SELECT_PRIME"; then
-        preflight_command npm "$planned_node"
-        if [ "$npm_present" = true ]; then
-            if ! npm --version >/dev/null 2>&1; then
-                if [ "$planned_node" = 1 ]; then
-                    preflight_defer "Existing npm is not usable; planned Node.js 24 will replace it"
-                else
-                    preflight_error "npm is present but cannot execute"
-                fi
-            else
-                preflight_info "npm is usable"
-            fi
-        elif [ "$planned_node" = 1 ]; then
-            preflight_defer "npm will be provided by the planned Node.js stage"
-        fi
-    fi
-    if curl_cli_selected; then
-        if [ -z "$HOME" ]; then
-            preflight_error "Selected curl installers require a HOME directory"
+        if [ "$planned" = 1 ]; then
+            preflight_defer "$tool must be checked after the planned dependency stage"
         else
-            preflight_writable "$HOME"
-            preflight_writable "$HOME/.local/bin"
+            preflight_error "Required command is missing or unusable: $tool"
         fi
-    fi
+        return 1
+    }
+
+    preflight_check_node_tools() {
+        if [ "$npm_checked" = false ]; then
+            preflight_check_cli_tool node "$planned_node"
+            preflight_check_cli_tool npm "$planned_node"
+            npm_checked=true
+        fi
+    }
 
     preflight_check_curl_source() {
         local label="$1" url="$2"
         if [ "$curl_checked" = false ]; then
-            preflight_command curl "$planned_core"
-            if command -v curl >/dev/null 2>&1 && ! curl --version >/dev/null 2>&1; then
-                curl_unusable=true
-                if [ "$planned_core" = 1 ]; then
-                    preflight_defer "Existing curl is not usable; planned core dependencies will replace it"
-                else
-                    preflight_error "curl is present but cannot execute"
-                fi
+            if preflight_check_cli_tool curl "$planned_core"; then
+                curl_ready=true
+            fi
+            if [ -z "$HOME" ]; then
+                preflight_error "Selected curl installers require a HOME directory"
+            else
+                preflight_writable "$HOME"
+                preflight_writable "$HOME/.local/bin"
             fi
             curl_checked=true
         fi
-        if [ "$curl_unusable" = true ]; then
-            preflight_defer "$label endpoint check deferred until usable curl is available"
-        else
+        if [ "$curl_ready" = true ]; then
             preflight_url "$label" "$url"
         fi
     }
-
-    if section_selected "$SELECT_ARCEE"; then
-        preflight_info "Checking Arcee nac"
-        preflight_check_curl_source "Arcee nac installer" "$NAC_INSTALL_URL"
-    fi
-    if section_selected "$SELECT_CLAUDE"; then
-        if [ -e "$HOME/.bashrc" ] && [ ! -w "$HOME/.bashrc" ]; then
-            preflight_error "Claude Code PATH configuration file is not writable: $HOME/.bashrc"
-        elif [ ! -e "$HOME/.bashrc" ]; then
-            preflight_writable "$HOME/.bashrc"
-        fi
-        preflight_info "Checking Claude Code"
-        preflight_check_curl_source "Claude Code installer" "$CLAUDE_INSTALL_URL"
-    fi
-    if section_selected "$SELECT_GROK"; then
-        preflight_info "Checking Grok Build"
-        preflight_check_curl_source "Grok Build installer" "$GROK_INSTALL_URL"
-    fi
-    if section_selected "$SELECT_KIMI"; then
-        preflight_info "Checking Kimi Code"
-        preflight_check_curl_source "Kimi Code installer" "$KIMI_INSTALL_URL"
-    fi
-    if section_selected "$SELECT_MUSE"; then
-        preflight_info "Checking Meta Muse Code"
-        preflight_check_curl_source "Meta Muse Code installer" "$MUSE_INSTALL_URL"
-    fi
-    if section_selected "$SELECT_MIMO"; then
-        preflight_info "Checking MiMo Code"
-        preflight_check_curl_source "MiMo Code installer" "$MIMO_INSTALL_URL"
-    fi
-    if section_selected "$SELECT_MCODE"; then
-        preflight_info "Checking MiniMax Code"
-        preflight_check_curl_source "MiniMax Code installer" "$MCODE_INSTALL_URL"
-    fi
-    if section_selected "$SELECT_OMP"; then
-        preflight_info "Checking OMP"
-        preflight_check_curl_source "OMP installer" "$OMP_INSTALL_URL"
-    fi
-    if section_selected "$SELECT_CODEX"; then
-        preflight_info "Checking OpenAI Codex"
-        preflight_check_curl_source "OpenAI Codex installer" "$CODEX_INSTALL_URL"
-    fi
-    if section_selected "$SELECT_OPENCODE"; then
-        preflight_info "Checking OpenCode"
-        preflight_check_curl_source "OpenCode installer" "$OPENCODE_INSTALL_URL"
-    fi
-    if section_selected "$SELECT_PRIME"; then
-        preflight_info "Checking Prime Intellect Agent"
-        preflight_check_curl_source "Prime Intellect Agent installer" "$PRIME_INSTALL_URL"
-        preflight_command setsid "$planned_core"
-        if command -v setsid >/dev/null 2>&1 && ! setsid --version >/dev/null 2>&1; then
-            if [ "$planned_core" = 1 ]; then
-                preflight_defer "Existing setsid is not usable; planned core dependencies will replace it"
-            else
-                preflight_error "setsid is present but cannot execute"
-            fi
-        fi
-    fi
-    if section_selected "$SELECT_QWEN"; then
-        preflight_info "Checking Qwen Code"
-        preflight_check_curl_source "Qwen Code installer" "$QWEN_INSTALL_URL"
-    fi
 
     preflight_npm_package() {
         local label="$1" package_name="$2" metadata_url="$3"
@@ -436,7 +399,7 @@ run_preflight() {
         if ! command_usable node || ! command_usable npm; then
             rm -f "$metadata_tmp"
             if [ "$planned_node" = 1 ]; then
-                preflight_defer "$label Node.js compatibility check deferred until planned Node.js 24 is available"
+                preflight_defer "$label Node.js compatibility check deferred until planned Node.js 26 is available"
             else
                 preflight_error "$label Node.js compatibility cannot be checked because Node.js is unusable"
             fi
@@ -445,7 +408,7 @@ run_preflight() {
 
         effective_node_version="$(node --version 2>/dev/null || true)"
         if [ "$planned_node" = 1 ]; then
-            effective_node_version="24.x"
+            effective_node_version="26.x"
         fi
         # Use npm's own semver implementation, not a partial range parser.
         compatibility="$(node - "$metadata_tmp" "$effective_node_version" "$package_name" \
@@ -484,7 +447,7 @@ NODE
                 preflight_info "$label npm package metadata is available and compatible with Node.js $effective_node_version"
                 ;;
             planned)
-                preflight_defer "$label supports the planned Node.js 24 series; its exact version will be checked after Node installation"
+                preflight_defer "$label supports the planned Node.js 26 series; its exact version will be checked after Node installation"
                 ;;
             none)
                 preflight_info "$label npm package metadata is available; no Node.js engine requirement is published"
@@ -505,19 +468,63 @@ NODE
         esac
     }
 
-    if section_selected "$SELECT_DEEPSEEK"; then
-        preflight_info "Checking DeepSeek Harness"
-        preflight_npm_package "DeepSeek Harness" "$DEEPSEEK_PACKAGE" "$DEEPSEEK_PACKAGE_METADATA_URL"
-    fi
-    if section_selected "$SELECT_GEMINI"; then
-        preflight_info "Checking Gemini CLI"
-        preflight_npm_package "Gemini CLI" "$GEMINI_PACKAGE" "$GEMINI_PACKAGE_METADATA_URL"
-    fi
-    if section_selected "$SELECT_PI"; then
-        preflight_info "Checking Pi"
-        preflight_npm_package "Pi" "$PI_PACKAGE" "$PI_PACKAGE_METADATA_URL"
-    fi
+    for index in "${!CLI_KEYS[@]}"; do
+        key="${CLI_KEYS[$index]}"
+        cli_selected_by_key "$key" || continue
+        label="${CLI_LABELS[$index]}"
+        binary="$(find_cli_binary "$key")" || binary=""
+        if ! method="$(cli_method "$key" "$binary")"; then
+            preflight_error "Cannot determine how to update $label at $binary"
+            continue
+        fi
 
+        preflight_info "Checking $label"
+        if [ "$key" = prime ]; then
+            preflight_check_cli_tool setsid "$planned_core"
+        fi
+        case "$method" in
+            native)
+                # A Bun-based OMP needs the same runtime PATH as its updater.
+                if [ "$key" = omp ]; then
+                    IFS= read -r -n 128 shebang <"$binary" || true
+                    if [[ "$shebang" = '#!/usr/bin/env bun' ]]; then
+                        PATH="$(dirname -- "$binary"):$PATH:$OMP_BUN_BIN_DIR" \
+                            preflight_check_cli_tool bun "$planned_bun"
+                    fi
+                fi
+                preflight_info "$label will use the updater at $binary"
+                ;;
+            npm)
+                preflight_check_node_tools
+                case "$key" in
+                    deepseek) preflight_npm_package "$label" "$DEEPSEEK_PACKAGE" "$DEEPSEEK_PACKAGE_METADATA_URL" ;;
+                    pi) preflight_npm_package "$label" "$PI_PACKAGE" "$PI_PACKAGE_METADATA_URL" ;;
+                    qwen)
+                        if [ "$planned_node" = 1 ]; then
+                            preflight_defer "Qwen Code npm ownership will be rechecked after the planned Node.js update"
+                        fi
+                        ;;
+                esac
+                ;;
+            installer)
+                case "$key" in
+                    prime) preflight_check_node_tools ;;
+                    claude) preflight_writable "$HOME/.bashrc" ;;
+                    agy) preflight_writable "$HOME/.cache/antigravity/staging" ;;
+                esac
+                preflight_check_curl_source "$label installer" "${CLI_INSTALL_URL[$key]}"
+                ;;
+            no-npm|unowned)
+                if [ "$planned_node" = 1 ]; then
+                    preflight_defer "Qwen Code npm ownership will be rechecked after the planned Node.js update"
+                elif [ "$method" = no-npm ]; then
+                    preflight_error "The npm installation that owns $binary must be available to update Qwen Code"
+                else
+                    preflight_error "Use the package manager that owns $binary to update Qwen Code"
+                fi
+                ;;
+        esac
+    done
     return 0
 }
 
@@ -534,391 +541,166 @@ if [ "$PREFLIGHT" = true ]; then
     exit $?
 fi
 
-# Resolve a previously installed nvm Node before checking normal-install
-# prerequisites.  This does not install Node or edit shell startup files.
-if section_selected "$SELECT_DEEPSEEK" ||
-   section_selected "$SELECT_GEMINI" ||
-   section_selected "$SELECT_PI" ||
-   section_selected "$SELECT_PRIME"; then
+# These selections can use dependencies from the active nvm installation.
+if section_selected "$SELECT_DEEPSEEK" || section_selected "$SELECT_PI" ||
+   section_selected "$SELECT_PRIME" || section_selected "$SELECT_QWEN"; then
     load_nvm_node
 fi
 
-NODE_AVAILABLE=false
-NPM_AVAILABLE=false
-CURL_AVAILABLE=false
-if command_usable node; then NODE_AVAILABLE=true; fi
-if command_usable npm; then NPM_AVAILABLE=true; fi
-if command_usable curl; then CURL_AVAILABLE=true; fi
-
-require_curl_cli() {
-    local cli_key="$1" label="$2"
-    if [ "$CURL_AVAILABLE" != true ]; then
-        set_cli_status "$cli_key" "BLOCKED" "curl is not available"
-        print_error "$label blocked: curl was not found or is not usable"
-        return 1
+check_cli_prerequisites() {
+    local key="$1" method="$2" binary="$3" tool
+    local -a tools=()
+    case "$method" in
+        installer) tools+=(curl) ;;
+        npm) tools+=(node npm) ;;
+        no-npm)
+            set_cli_status "$key" BLOCKED "the npm installation that owns $binary must be available"
+            return 1
+            ;;
+        unowned)
+            set_cli_status "$key" BLOCKED "use the package manager that owns $binary to update Qwen Code"
+            return 1
+            ;;
+    esac
+    if [[ "$key" == prime ]]; then
+        tools+=(setsid)
+        if [[ "$method" == installer ]]; then
+            tools+=(node npm)
+        fi
     fi
+    for tool in "${tools[@]}"; do
+        if ! command_usable "$tool"; then
+            set_cli_status "$key" BLOCKED "$tool is missing or unusable"
+            return 1
+        fi
+    done
     return 0
 }
 
-require_node_npm_cli() {
-    local cli_key="$1" label="$2"
-    if [ "$NODE_AVAILABLE" != true ] || [ "$NPM_AVAILABLE" != true ]; then
-        set_cli_status "$cli_key" "BLOCKED" "usable Node.js and npm are required"
-        print_error "$label blocked: usable Node.js and npm were not found"
-        return 1
-    fi
-    return 0
+run_cli_installer() {
+    local key="$1" url="${CLI_INSTALL_URL[$1]}"
+    case "$key" in
+        arcee|omp) curl -fsSL "$url" | sh ;;
+        codex)
+            # Keep "Start Codex now?" from taking over the batch run.
+            curl -fsSL "$url" | CODEX_NON_INTERACTIVE=1 sh
+            ;;
+        prime)
+            curl -fsSL "$url" | PRIME_AGENT_INSTALLER_PLAIN=1 PRIME_AGENT_BOOTSTRAP_KERNEL_ON_INSTALL=1 setsid --wait sh
+            ;;
+        *) curl -fsSL "$url" | bash ;;
+    esac
 }
 
-require_prime_cli() {
-    if ! require_node_npm_cli prime "Prime Intellect Agent"; then
-        return 1
-    fi
-    if ! require_curl_cli prime "Prime Intellect Agent"; then
-        return 1
-    fi
-    if ! command_usable setsid; then
-        set_cli_status prime "BLOCKED" "usable setsid is required"
-        print_error "Prime Intellect Agent blocked: usable setsid was not found"
-        return 1
-    fi
-    return 0
+run_native_update() {
+    local key="$1" binary="$2"
+    case "$key" in
+        arcee|mimo|opencode) "$binary" upgrade ;;
+        kimi) "$binary" upgrade --yes ;;
+        pi) "$binary" update --self ;;
+        omp) PATH="${binary%/*}:$PATH:$OMP_BUN_BIN_DIR" "$binary" update ;;
+        codex) CODEX_NON_INTERACTIVE=1 "$binary" update ;;
+        prime)
+            # Detach and close stdin so the CLI cannot take over the next selection.
+            PRIME_AGENT_INSTALLER_PLAIN=1 PRIME_AGENT_BOOTSTRAP_KERNEL_ON_INSTALL=1 setsid --wait "$binary" update </dev/null
+            ;;
+        claude|agy|grok|qwen) "$binary" update ;;
+        *) return 1 ;;
+    esac
 }
 
-print_info "Available coding CLIs to install:"
-print_info "  1. Arcee nac (nac)"
-print_info "  2. Claude Code (@anthropic-ai/claude-code)"
-print_info "  3. DeepSeek Harness (dsh)"
-print_info "  4. Gemini CLI (@google/gemini-cli)"
-print_info "  5. Grok Build (grok)"
-print_info "  6. Kimi Code"
-print_info "  7. Meta Muse Code"
-print_info "  8. MiMo Code"
-print_info "  9. MiniMax Code (mcode)"
-print_info "  10. OMP (omp)"
-print_info "  11. OpenAI Codex (@openai/codex)"
-print_info "  12. OpenCode (opencode-ai)"
-print_info "  13. Pi"
-print_info "  14. Prime Intellect Agent"
-print_info "  15. Qwen Code"
-echo ""
+run_npm_install() {
+    case "$1" in
+        deepseek) npm install --global "${DEEPSEEK_PACKAGE}@latest" ;;
+        pi) npm install --global --ignore-scripts --no-fund --no-audit --progress=false "${PI_PACKAGE}@latest" ;;
+        qwen) npm install --global "${QWEN_PACKAGE}@latest" ;;
+        *) return 1 ;;
+    esac
+}
 
-if section_selected "$SELECT_ARCEE"; then
-    if require_curl_cli arcee "Arcee nac"; then
-        prompt_yes_no INSTALL_NAC "  Install Arcee nac? (y/n): "
-        if [[ "$INSTALL_NAC" =~ ^[Yy]$ ]]; then
-            print_info "Installing Arcee nac..."
-            if curl -fsSL "$NAC_INSTALL_URL" | sh; then
-                print_info "Arcee nac installed"
-                set_cli_status arcee "INSTALLED"
-            else
-                print_error "Failed to install Arcee nac"
-                set_cli_status arcee "FAILED" "upstream installer failed"
-            fi
-        else
-            print_info "Skipped Arcee nac installation"
-            set_cli_status arcee "SKIPPED" "declined"
-        fi
+configure_claude_path() {
+    local path_export='export PATH="$HOME/.local/bin:$PATH"'
+    if ! grep -Fqx "$path_export" "$HOME/.bashrc" 2>/dev/null; then
+        printf '\n%s\n' "$path_export" >> "$HOME/.bashrc" || return 1
+        print_info "Added $HOME/.local/bin to PATH in $HOME/.bashrc"
     fi
-fi
+    case ":$PATH:" in
+        *":$HOME/.local/bin:"*) ;;
+        *) export PATH="$HOME/.local/bin:$PATH" ;;
+    esac
+}
 
-if section_selected "$SELECT_CLAUDE"; then
-    if require_curl_cli claude "Claude Code"; then
-        prompt_yes_no INSTALL_CLAUDE "  Install Claude Code? (y/n): "
-        if [[ "$INSTALL_CLAUDE" =~ ^[Yy]$ ]]; then
-            print_info "Installing Claude Code..."
-            if curl -fsSL "$CLAUDE_INSTALL_URL" | bash; then
-                print_info "Claude Code installed"
-                CLAUDE_BIN_DIR="$HOME/.local/bin"
-                CLAUDE_PATH_EXPORT='export PATH="$HOME/.local/bin:$PATH"'
-                BASHRC_PATH="$HOME/.bashrc"
-                if ! grep -Fqx "$CLAUDE_PATH_EXPORT" "$BASHRC_PATH" 2>/dev/null; then
-                    if printf '\n%s\n' "$CLAUDE_PATH_EXPORT" >> "$BASHRC_PATH"; then
-                        print_info "Added $CLAUDE_BIN_DIR to PATH in $BASHRC_PATH"
-                    else
-                        print_error "Claude Code installed, but failed to add $CLAUDE_BIN_DIR to PATH in $BASHRC_PATH"
-                        set_cli_status claude "FAILED" "PATH setup failed"
-                    fi
-                fi
-                case ":$PATH:" in
-                    *":$CLAUDE_BIN_DIR:"*) ;;
-                    *) export PATH="$CLAUDE_BIN_DIR:$PATH" ;;
-                esac
-                if [ "${CLI_STATUS[claude]}" = "PENDING" ]; then
-                    set_cli_status claude "INSTALLED"
-                fi
-            else
-                print_error "Failed to install Claude Code"
-                set_cli_status claude "FAILED" "upstream installer failed"
-            fi
-        else
-            print_info "Skipped Claude Code installation"
-            set_cli_status claude "SKIPPED" "declined"
-        fi
+install_or_update_cli() {
+    local key="$1" label="$2" binary method action choice
+    local status="INSTALLED" result=0 version_path
+    binary=$(find_cli_binary "$key")
+    if [[ -n "$binary" ]]; then
+        action=Update
+        status=UPDATED
+    else
+        action=Install
     fi
-fi
+    prompt_yes_no choice "  $action $label? (y/n): "
+    if [[ ! "$choice" =~ ^[Yy]$ ]]; then
+        set_cli_status "$key" SKIPPED "declined"
+        return
+    fi
+    if ! method=$(cli_method "$key" "$binary"); then
+        set_cli_status "$key" BLOCKED "could not identify the installation at $binary"
+        return
+    fi
+    check_cli_prerequisites "$key" "$method" "$binary" || return
+    print_info "$action $label${binary:+ at $binary}..."
+    case "$method" in
+        native) run_native_update "$key" "$binary" || result=$? ;;
+        npm) run_npm_install "$key" || result=$? ;;
+        installer) run_cli_installer "$key" || result=$? ;;
+        *) set_cli_status "$key" FAILED "unknown install method: $method"; return ;;
+    esac
+    if (( result != 0 )); then
+        set_cli_status "$key" FAILED "$action command failed (exit $result)"
+        return
+    fi
 
-if section_selected "$SELECT_DEEPSEEK"; then
-    if require_node_npm_cli deepseek "DeepSeek Harness"; then
-        prompt_yes_no INSTALL_DEEPSEEK "  Install DeepSeek Harness? (y/n): "
-        if [[ "$INSTALL_DEEPSEEK" =~ ^[Yy]$ ]]; then
-            print_info "Installing DeepSeek Harness..."
-            if npm install --global "${DEEPSEEK_PACKAGE}@latest"; then
-                print_info "DeepSeek Harness installed. Run it with: dsh web"
-                set_cli_status deepseek "INSTALLED"
-            else
-                print_error "Failed to install DeepSeek Harness"
-                set_cli_status deepseek "FAILED" "npm install failed"
-            fi
-        else
-            print_info "Skipped DeepSeek Harness installation"
-            set_cli_status deepseek "SKIPPED" "declined"
-        fi
+    if [[ "$key" == claude && "$method" == installer ]] && ! configure_claude_path; then
+        set_cli_status "$key" FAILED "could not configure Claude's PATH in $HOME/.bashrc"
+        return
     fi
-fi
+    case "$key" in
+        deepseek) print_info "Run DeepSeek Harness with: dsh web" ;;
+        muse|mcode) ;; # The vendor installers handle verification.
+        *)
+            binary=$(find_cli_binary "$key")
+            if [[ -z "$binary" ]]; then
+                set_cli_status "$key" FAILED "executable not found after $action"
+                return
+            fi
+            version_path="$PATH"
+            if [[ "$key" == omp ]]; then
+                version_path="${binary%/*}:$PATH:$OMP_BUN_BIN_DIR"
+            fi
+            if ! PATH="$version_path" "$binary" --version; then
+                set_cli_status "$key" FAILED "$binary failed its version check"
+                return
+            fi
+            case ":$PATH:" in
+                *":${binary%/*}:"*) ;;
+                *) print_warning "Add ${binary%/*} to PATH to run ${binary##*/}." ;;
+            esac
+            ;;
+    esac
+    set_cli_status "$key" "$status"
+}
 
-if section_selected "$SELECT_GEMINI"; then
-    if require_node_npm_cli gemini "Gemini CLI"; then
-        prompt_yes_no INSTALL_GEMINI "  Install Gemini CLI? (y/n): "
-        if [[ "$INSTALL_GEMINI" =~ ^[Yy]$ ]]; then
-            if ! GEMINI_PREFIX=$(npm prefix --global) || [ -z "$GEMINI_PREFIX" ]; then
-                print_error "Cannot determine the npm global installation path for Gemini CLI"
-                set_cli_status gemini "BLOCKED" "npm global prefix is unavailable"
-            elif npm install --global "${GEMINI_PACKAGE}@latest"; then
-                GEMINI_BINARY="$GEMINI_PREFIX/bin/gemini"
-                if [ -x "$GEMINI_BINARY" ] && "$GEMINI_BINARY" --version; then
-                    print_info "Gemini CLI installed at $GEMINI_BINARY"
-                    set_cli_status gemini "INSTALLED"
-                    case ":$PATH:" in
-                        *":$GEMINI_PREFIX/bin:"*) ;;
-                        *) print_warning "Add $GEMINI_PREFIX/bin to PATH to run gemini." ;;
-                    esac
-                else
-                    print_error "Gemini CLI was not usable at $GEMINI_BINARY"
-                    set_cli_status gemini "FAILED" "installed gemini executable failed verification"
-                fi
-            else
-                print_error "Failed to install ${GEMINI_PACKAGE}@latest"
-                set_cli_status gemini "FAILED" "npm install failed"
-            fi
-        else
-            print_info "Skipped Gemini CLI installation"
-            set_cli_status gemini "SKIPPED" "declined"
-        fi
+for index in "${!CLI_KEYS[@]}"; do
+    cli_key="${CLI_KEYS[$index]}"
+    if cli_selected_by_key "$cli_key"; then
+        install_or_update_cli "$cli_key" "${CLI_LABELS[$index]}"
     fi
-fi
-
-if section_selected "$SELECT_GROK"; then
-    if require_curl_cli grok "Grok Build"; then
-        prompt_yes_no INSTALL_GROK "  Install Grok Build? (y/n): "
-        if [[ "$INSTALL_GROK" =~ ^[Yy]$ ]]; then
-            print_info "Installing Grok Build..."
-            if curl -fsSL "$GROK_INSTALL_URL" | bash; then
-                print_info "Grok Build installed"
-                set_cli_status grok "INSTALLED"
-            else
-                print_error "Failed to install Grok Build"
-                set_cli_status grok "FAILED" "upstream installer failed"
-            fi
-        else
-            print_info "Skipped Grok Build installation"
-            set_cli_status grok "SKIPPED" "declined"
-        fi
-    fi
-fi
-
-if section_selected "$SELECT_KIMI"; then
-    if require_curl_cli kimi "Kimi Code"; then
-        prompt_yes_no INSTALL_KIMI "  Install Kimi Code? (y/n): "
-        if [[ "$INSTALL_KIMI" =~ ^[Yy]$ ]]; then
-            print_info "Installing Kimi Code..."
-            if curl -fsSL "$KIMI_INSTALL_URL" | bash; then
-                print_info "Kimi Code installed"
-                set_cli_status kimi "INSTALLED"
-            else
-                print_error "Failed to install Kimi Code"
-                set_cli_status kimi "FAILED" "upstream installer failed"
-            fi
-        else
-            print_info "Skipped Kimi Code installation"
-            set_cli_status kimi "SKIPPED" "declined"
-        fi
-    fi
-fi
-
-if section_selected "$SELECT_MUSE"; then
-    if require_curl_cli muse "Meta Muse Code"; then
-        prompt_yes_no INSTALL_MUSE "  Install Meta Muse Code? (y/n): "
-        if [[ "$INSTALL_MUSE" =~ ^[Yy]$ ]]; then
-            print_info "Installing Meta Muse Code..."
-            if curl -fsSL "$MUSE_INSTALL_URL" | bash; then
-                print_info "Meta Muse Code installed"
-                set_cli_status muse "INSTALLED"
-            else
-                print_error "Failed to install Meta Muse Code"
-                set_cli_status muse "FAILED" "upstream installer failed"
-            fi
-        else
-            print_info "Skipped Meta Muse Code installation"
-            set_cli_status muse "SKIPPED" "declined"
-        fi
-    fi
-fi
-
-if section_selected "$SELECT_MIMO"; then
-    if require_curl_cli mimo "MiMo Code"; then
-        prompt_yes_no INSTALL_MIMO "  Install MiMo Code? (y/n): "
-        if [[ "$INSTALL_MIMO" =~ ^[Yy]$ ]]; then
-            print_info "Installing MiMo Code..."
-            if curl -fsSL "$MIMO_INSTALL_URL" | bash; then
-                print_info "MiMo Code installed"
-                set_cli_status mimo "INSTALLED"
-            else
-                print_error "Failed to install MiMo Code"
-                set_cli_status mimo "FAILED" "upstream installer failed"
-            fi
-        else
-            print_info "Skipped MiMo Code installation"
-            set_cli_status mimo "SKIPPED" "declined"
-        fi
-    fi
-fi
-
-if section_selected "$SELECT_MCODE"; then
-    if require_curl_cli mcode "MiniMax Code"; then
-        prompt_yes_no INSTALL_MCODE "  Install MiniMax Code? (y/n): "
-        if [[ "$INSTALL_MCODE" =~ ^[Yy]$ ]]; then
-            print_info "Installing MiniMax Code..."
-            if curl -fsSL "$MCODE_INSTALL_URL" | bash; then
-                print_info "MiniMax Code installed"
-                set_cli_status mcode "INSTALLED"
-            else
-                print_error "Failed to install MiniMax Code"
-                set_cli_status mcode "FAILED" "upstream installer failed"
-            fi
-        else
-            print_info "Skipped MiniMax Code installation"
-            set_cli_status mcode "SKIPPED" "declined"
-        fi
-    fi
-fi
-
-if section_selected "$SELECT_OMP"; then
-    if require_curl_cli omp "OMP"; then
-        prompt_yes_no INSTALL_OMP "  Install OMP? (y/n): "
-        if [[ "$INSTALL_OMP" =~ ^[Yy]$ ]]; then
-            print_info "Installing OMP..."
-            if curl -fsSL "$OMP_INSTALL_URL" | sh; then
-                print_info "OMP installed"
-                set_cli_status omp "INSTALLED"
-            else
-                print_error "Failed to install OMP"
-                set_cli_status omp "FAILED" "upstream installer failed"
-            fi
-        else
-            print_info "Skipped OMP installation"
-            set_cli_status omp "SKIPPED" "declined"
-        fi
-    fi
-fi
-
-if section_selected "$SELECT_CODEX"; then
-    if require_curl_cli codex "OpenAI Codex"; then
-        prompt_yes_no INSTALL_CODEX "  Install OpenAI Codex? (y/n): "
-        if [[ "$INSTALL_CODEX" =~ ^[Yy]$ ]]; then
-            print_info "Installing OpenAI Codex..."
-            if curl -fsSL "$CODEX_INSTALL_URL" | CODEX_NON_INTERACTIVE=1 sh; then
-                print_info "OpenAI Codex installed"
-                set_cli_status codex "INSTALLED"
-            else
-                print_error "Failed to install OpenAI Codex"
-                set_cli_status codex "FAILED" "upstream installer failed"
-            fi
-        else
-            print_info "Skipped OpenAI Codex installation"
-            set_cli_status codex "SKIPPED" "declined"
-        fi
-    fi
-fi
-
-if section_selected "$SELECT_OPENCODE"; then
-    if require_curl_cli opencode "OpenCode"; then
-        prompt_yes_no INSTALL_OPENCODE "  Install OpenCode? (y/n): "
-        if [[ "$INSTALL_OPENCODE" =~ ^[Yy]$ ]]; then
-            print_info "Installing OpenCode..."
-            if curl -fsSL "$OPENCODE_INSTALL_URL" | bash; then
-                print_info "OpenCode installed"
-                set_cli_status opencode "INSTALLED"
-            else
-                print_error "Failed to install OpenCode"
-                set_cli_status opencode "FAILED" "upstream installer failed"
-            fi
-        else
-            print_info "Skipped OpenCode installation"
-            set_cli_status opencode "SKIPPED" "declined"
-        fi
-    fi
-fi
-
-if section_selected "$SELECT_PI"; then
-    if require_node_npm_cli pi "Pi"; then
-        prompt_yes_no INSTALL_PI "  Install Pi? (y/n): "
-        if [[ "$INSTALL_PI" =~ ^[Yy]$ ]]; then
-            print_info "Installing Pi..."
-            if npm install --global --ignore-scripts --no-fund --no-audit --progress=false "$PI_PACKAGE"; then
-                print_info "Pi installed"
-                set_cli_status pi "INSTALLED"
-            else
-                print_error "Failed to install Pi"
-                set_cli_status pi "FAILED" "npm install failed"
-            fi
-        else
-            print_info "Skipped Pi installation"
-            set_cli_status pi "SKIPPED" "declined"
-        fi
-    fi
-fi
-
-if section_selected "$SELECT_PRIME"; then
-    if require_prime_cli; then
-        prompt_yes_no INSTALL_PRIME "  Install Prime Intellect Agent? (y/n): "
-        if [[ "$INSTALL_PRIME" =~ ^[Yy]$ ]]; then
-            print_info "Installing Prime Intellect Agent..."
-            if curl -fsSL "$PRIME_INSTALL_URL" | PRIME_AGENT_INSTALLER_PLAIN=1 PRIME_AGENT_BOOTSTRAP_KERNEL_ON_INSTALL=1 setsid --wait sh; then
-                print_info "Prime Intellect Agent installed"
-                set_cli_status prime "INSTALLED"
-            else
-                print_error "Failed to install Prime Intellect Agent"
-                set_cli_status prime "FAILED" "upstream installer failed"
-            fi
-        else
-            print_info "Skipped Prime Intellect Agent installation"
-            set_cli_status prime "SKIPPED" "declined"
-        fi
-    fi
-fi
-
-if section_selected "$SELECT_QWEN"; then
-    if require_curl_cli qwen "Qwen Code"; then
-        prompt_yes_no INSTALL_QWEN "  Install Qwen Code? (y/n): "
-        if [[ "$INSTALL_QWEN" =~ ^[Yy]$ ]]; then
-            print_info "Installing Qwen Code..."
-            if curl -fsSL "$QWEN_INSTALL_URL" | bash; then
-                print_info "Qwen Code installed"
-                set_cli_status qwen "INSTALLED"
-            else
-                print_error "Failed to install Qwen Code"
-                set_cli_status qwen "FAILED" "upstream installer failed"
-            fi
-        else
-            print_info "Skipped Qwen Code installation"
-            set_cli_status qwen "SKIPPED" "declined"
-        fi
-    fi
-fi
+done
 
 echo ""
-print_info "Coding CLI installation summary:"
+print_info "Coding CLI install/update summary:"
 summary_failures=0
 for index in "${!CLI_KEYS[@]}"; do
     cli_key="${CLI_KEYS[$index]}"
@@ -937,9 +719,9 @@ for index in "${!CLI_KEYS[@]}"; do
 done
 
 if [ "$summary_failures" -gt 0 ]; then
-    print_error "Coding CLI installation finished with $summary_failures failed or blocked selection(s)."
+    print_error "Coding CLI setup finished with $summary_failures failed or blocked selection(s)."
     exit 1
 fi
 
-print_info "Coding CLI installation complete"
+print_info "Coding CLI setup complete"
 exit 0

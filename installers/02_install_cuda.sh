@@ -90,7 +90,7 @@ UBUNTU_PRECOMPILED_DRIVER_VERSION=""
 UBUNTU_PRECOMPILED_MODULE_ARGS=()
 UBUNTU_PRECOMPILED_KERNELS=()
 CUDA_INSTALLER_DIR="$(dirname -- "${BASH_SOURCE[0]}")"
-NVIDIA_DRIVER_REBOOT_PENDING=false
+NVIDIA_DRIVER_REBOOT_NOTICE=""
 INSTALLED_CUDA_VERSIONS=()
 INSTALLED_CUDA_VERSIONS_DISPLAY="None"
 CUDA_DEFAULT_CANDIDATE_VERSIONS=()
@@ -260,7 +260,7 @@ configure_ubuntu_driver_apt() {
     done
     if select_ubuntu_precompiled_driver "${kernels[@]}"; then
         UBUNTU_DRIVER_APT_OPTIONS=(--target-release 'o=Ubuntu')
-        print_info "Using Ubuntu precompiled NVIDIA modules for: ${UBUNTU_PRECOMPILED_KERNELS[*]}"
+        print_info "Found Ubuntu precompiled NVIDIA driver candidate $UBUNTU_PRECOMPILED_DRIVER_VERSION for kernels ${UBUNTU_PRECOMPILED_KERNELS[*]}."
         return 0
     fi
     print_warning "No complete Ubuntu precompiled driver set is available; using NVIDIA's DKMS packages."
@@ -526,6 +526,22 @@ ubuntu_nvidia_driver_packages_need_repair() {
         $2 == "ok" && ($3 == "unpacked" || $3 == "half-configured") { broken=1 }
         END { exit !broken }
     '
+}
+
+ubuntu_should_keep_newer_nvidia_driver() {
+    local installed_version="$1" candidate_version="$2" driver_ready="$3"
+    [ -n "$installed_version" ] && [ -n "$candidate_version" ] || return 1
+    dpkg --compare-versions "$installed_version" gt "$candidate_version" || return 1
+
+    if [ -n "$UBUNTU_PRECOMPILED_DRIVER_PACKAGE" ] && {
+        [ "$driver_ready" != true ] || ubuntu_nvidia_driver_packages_need_repair;
+    }; then
+        print_warning "Checking Ubuntu's kernel-matched NVIDIA $candidate_version packages to repair the incomplete or inactive driver."
+        return 1
+    fi
+
+    print_info "Keeping installed NVIDIA driver $installed_version (newer than candidate $candidate_version)."
+    return 0
 }
 
 ubuntu_precompiled_modules_installed() {
@@ -848,6 +864,112 @@ has_nvidia_kernel_driver() {
     return 1
 }
 
+loaded_nvidia_driver_version() {
+    local version
+    if [[ -r /sys/module/nvidia/version ]] && read -r version < /sys/module/nvidia/version &&
+        [[ "$version" =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
+        printf '%s\n' "$version"
+    elif [[ -r /proc/driver/nvidia/version ]]; then
+        awk '/^NVRM version:/ {
+            for (i=3; i<=NF; i++) {
+                if ($i ~ /^[0-9]+(\.[0-9]+)+$/) { print $i; exit }
+            }
+        }' /proc/driver/nvidia/version
+    fi
+}
+
+nvidia_file_package_version() {
+    local file="$1" owner record version
+    if [ "$OS_TYPE" = ubuntu ]; then
+        if ! owner=$(dpkg-query -S "$file" 2>/dev/null); then
+            # A merged-/usr host can still record a library under /lib in dpkg.
+            [[ "$file" == /usr/lib/* ]] || return 1
+            owner=$(dpkg-query -S "${file#/usr}" 2>/dev/null) || return 1
+        fi
+        record=$(dpkg-query -W -f='${Status} ${Version}' "${owner%%: /*}" 2>/dev/null) || return 1
+        [[ "$record" == *" ok installed "* ]] || return 1
+        version="${record##* }"
+        version="${version#*:}"
+        version="${version%%-*}"
+    else
+        version=$(rpm -qf --qf '%{VERSION}' "$file" 2>/dev/null) || return 1
+    fi
+    printf '%s\n' "$version"
+}
+
+nvidia_reboot_kernel() {
+    local running_kernel="$1" image resolved
+    if [ "$OS_TYPE" = rhel ] && command -v grubby >/dev/null 2>&1; then
+        image=$(grubby --default-kernel 2>/dev/null) || return 1
+    elif [ -L /boot/vmlinuz ]; then
+        image=/boot/vmlinuz
+    elif [ -L /vmlinuz ]; then
+        image=/vmlinuz
+    else
+        # Without a default-image link, report the newest installed kernel by name.
+        {
+            printf '%s\n' "$running_kernel"
+            for image in /boot/vmlinuz-[1-9]*; do
+                [ ! -f "$image" ] || printf '%s\n' "${image#/boot/vmlinuz-}"
+            done
+        } | LC_ALL=C sort -V | tail -n 1
+        return
+    fi
+    resolved=$(readlink -e -- "$image") || return 1
+    [[ "${resolved##*/}" == vmlinuz-[1-9]* ]] || return 1
+    printf '%s\n' "${resolved##*/vmlinuz-}"
+}
+
+record_nvidia_reboot_notice() {
+    NVIDIA_DRIVER_REBOOT_NOTICE="$1"
+    if [ -n "${SETUP_CUDA_REBOOT_FILE:-}" ] &&
+        ! printf '%s\n' "$NVIDIA_DRIVER_REBOOT_NOTICE" > "$SETUP_CUDA_REBOOT_FILE"; then
+        print_warning "Could not save the NVIDIA reboot notice for the setup summary."
+    fi
+}
+
+report_pending_nvidia_driver_update() {
+    local loaded installed nvml smi running_kernel boot_kernel running_module boot_module
+    loaded=$(loaded_nvidia_driver_version)
+    [ -n "$loaded" ] || return 1
+    nvml=$(ldconfig -p 2>/dev/null | awk '$1 == "libnvidia-ml.so.1" && /x86-64/ {print $NF; exit}')
+    nvml=$(readlink -e -- "$nvml") || return 1
+    installed="${nvml##*/libnvidia-ml.so.}"
+    [[ "$installed" =~ ^[0-9]+(\.[0-9]+)+$ && "$installed" != "$loaded" ]] || return 1
+    [[ "$(printf '%s\n' "$loaded" "$installed" | LC_ALL=C sort -V | tail -n 1)" == "$installed" ]] || return 1
+
+    # A stale loaded module alone doesn't establish that the update completed.
+    smi=$(command -v nvidia-smi) || return 1
+    smi=$(readlink -e -- "$smi") || return 1
+    [[ "$(nvidia_file_package_version "$nvml")" == "$installed" &&
+       "$(nvidia_file_package_version "$smi")" == "$installed" ]] || return 1
+    if [ "$OS_TYPE" = ubuntu ]; then
+        # Also reject unfinished kernel-module packages before declaring a reboot sufficient.
+        awk '
+            $2 == "reinstreq" || $3 ~ /^(unpacked|half-installed|half-configured|triggers-awaited|triggers-pending)$/ { broken=1 }
+            END { exit (NR == 0 || broken) }
+        ' < <(dpkg-query -W -f='${Status}\n' 'nvidia-*' 'libnvidia-*' 'linux-modules-nvidia-*' \
+            'linux-objects-nvidia-*' 'linux-signatures-nvidia-*' 'cuda-drivers*' 2>/dev/null) || return 1
+    fi
+
+    running_kernel=$(uname -r) || return 1
+    boot_kernel=$(nvidia_reboot_kernel "$running_kernel") || return 1
+    running_module=$(modinfo -k "$running_kernel" -F version nvidia 2>/dev/null) || running_module=""
+    boot_module="$running_module"
+    if [ "$boot_kernel" != "$running_kernel" ]; then
+        # A simultaneous kernel update can leave the running kernel on its old driver.
+        [[ "$running_module" == "$loaded" || "$running_module" == "$installed" ]] || return 1
+        boot_module=$(modinfo -k "$boot_kernel" -F version nvidia 2>/dev/null) || boot_module=""
+    fi
+    if [ "$boot_module" != "$installed" ]; then
+        print_warning "NVIDIA userspace is $installed. Expected that module for Linux $boot_kernel, found ${boot_module:-none}. Continuing driver checks."
+        return 1
+    fi
+
+    record_nvidia_reboot_notice "Reboot into Linux $boot_kernel to activate NVIDIA driver $installed before using GPU workloads. Driver $loaded is currently loaded."
+    print_info "Skipping driver installation. $NVIDIA_DRIVER_REBOOT_NOTICE"
+}
+
 ensure_nvidia_driver_build_prereqs() {
     if [ "$OS_TYPE" = "ubuntu" ]; then
         if [ -n "$UBUNTU_PRECOMPILED_DRIVER_PACKAGE" ]; then
@@ -920,6 +1042,9 @@ install_nvidia_driver_for_gpu_support() {
         print_info "No NVIDIA GPU detected via PCI enumeration; skipping driver installation."
         return 0
     fi
+    if report_pending_nvidia_driver_update; then
+        return 0
+    fi
 
     if command -v nvidia-smi &> /dev/null && nvidia-smi >/dev/null 2>&1; then
         driver_ready=true
@@ -972,20 +1097,12 @@ install_nvidia_driver_for_gpu_support() {
             if command -v apt-cache &> /dev/null; then
                 driver_package_candidate_version=$(ubuntu_package_candidate_version "$driver_package" "${UBUNTU_DRIVER_APT_OPTIONS[@]}")
             fi
-            if [ -n "$existing_driver_version" ] && [ -n "$driver_package_candidate_version" ] && \
-                dpkg --compare-versions "$existing_driver_version" gt "$driver_package_candidate_version"; then
-                if [ -n "$UBUNTU_PRECOMPILED_DRIVER_PACKAGE" ] && {
-                    [ "$driver_ready" != true ] || ubuntu_nvidia_driver_packages_need_repair;
-                }; then
-                    print_warning "Repairing the incomplete or inactive driver with Ubuntu's kernel-matched $driver_package_candidate_version packages."
-                else
-                    print_warning "Installed NVIDIA driver $existing_driver_version is newer than candidate $driver_package_candidate_version; refusing a downgrade."
-                    if [ "$driver_ready" != true ]; then
-                        print_error "The newer installed NVIDIA driver is not responding; refusing to replace it with an older branch."
-                        INSTALL_SUCCESS=false
-                    fi
-                    return 0
+            if ubuntu_should_keep_newer_nvidia_driver "$existing_driver_version" "$driver_package_candidate_version" "$driver_ready"; then
+                if [ "$driver_ready" != true ]; then
+                    print_error "The newer installed NVIDIA driver is not responding; refusing to replace it with an older branch."
+                    INSTALL_SUCCESS=false
                 fi
+                return 0
             fi
 
             if [ -z "$driver_package_installed_version" ]; then
@@ -1080,9 +1197,8 @@ install_nvidia_driver_for_gpu_support() {
             INSTALL_SUCCESS=false
             return 0
         fi
-        NVIDIA_DRIVER_REBOOT_PENDING=true
-        print_info "NVIDIA driver package installation complete; reboot pending to activate the new driver."
-        print_warning "The loaded driver may still be the previous version. Keep GPU workloads stopped until you reboot."
+        record_nvidia_reboot_notice "Reboot before using GPU workloads to activate the newly installed NVIDIA driver (package $driver_package_candidate_version)."
+        print_info "NVIDIA driver package installation complete."
         return 0
     elif [ "$driver_ready" = true ]; then
         print_info "NVIDIA driver package is already active and up to date: $driver_package_display"
@@ -1454,6 +1570,7 @@ for arg in "$@"; do
             echo "Driver migration preserves CUDA toolkits, kernel images, container tooling, and driver pinning packages."
             echo "Ubuntu migrations inspect downloaded package files and remove conflicting driver file owners before unpacking, without forced overwrites."
             echo "New driver packages and kernel modules are installed in one run; reboot manually afterward."
+            echo "A verified driver update awaiting reboot is reused, allowing the remaining setup stages to continue."
             echo ""
             echo "Examples:"
             echo "  $0 -y 13.2 -d"
@@ -1610,7 +1727,7 @@ print_info "Checking CUDA driver and toolkit..."
 DRIVER_CUDA_VERSION=""
 if command -v nvidia-smi &> /dev/null; then
     # Extract CUDA version supported by driver from nvidia-smi output
-    DRIVER_CUDA_VERSION=$(nvidia-smi | grep -oP 'CUDA Version:\s*\K[0-9]+\.[0-9]+' | head -1)
+    DRIVER_CUDA_VERSION=$(nvidia-smi | grep -oP 'CUDA (?:UMD )?Version:\s*\K[0-9]+\.[0-9]+' | head -1)
     if [ -n "$DRIVER_CUDA_VERSION" ]; then
         print_info "  ✓ NVIDIA driver detected - supports CUDA up to version $DRIVER_CUDA_VERSION"
     else
@@ -2008,6 +2125,9 @@ cuda_preflight_check_driver() {
         preflight_info "No NVIDIA GPU detected via PCI enumeration; the normal installer will skip driver installation."
         return 0
     fi
+    if report_pending_nvidia_driver_update; then
+        return 0
+    fi
     if command -v nvidia-smi &> /dev/null && nvidia-smi >/dev/null 2>&1; then
         driver_ready=true
     fi
@@ -2023,6 +2143,12 @@ cuda_preflight_check_driver() {
         driver_package=$(resolve_ubuntu_driver_package "$cuda_stream")
         if [ -n "$driver_package" ]; then
             candidate_version=$(ubuntu_package_candidate_version "$driver_package" "${UBUNTU_DRIVER_APT_OPTIONS[@]}")
+            if ubuntu_should_keep_newer_nvidia_driver "$(ubuntu_installed_nvidia_driver_version)" "$candidate_version" "$driver_ready"; then
+                if [ "$driver_ready" != true ]; then
+                    preflight_error "The newer installed NVIDIA driver is not responding; refusing to replace it with an older branch."
+                fi
+                return 0
+            fi
             installed_version=$(dpkg-query -W -f='${Status} ${Version}\n' "$driver_package" 2>/dev/null | awk '
                 $2 == "ok" && $3 == "installed" { print $4; exit }
             ')
@@ -2053,8 +2179,8 @@ cuda_preflight_check_driver() {
     if [ -z "$candidate_version" ]; then
         if [ "$driver_ready" = true ] && { [ "$OS_TYPE" = ubuntu ] || [ -n "$installed_version" ]; }; then
             preflight_info "The host NVIDIA driver is working; no driver update candidate was resolved."
-        elif [ "${SETUP_PLANNED_CORE:-0}" = 1 ]; then
-            preflight_defer "NVIDIA driver candidate must be checked again after the planned core tools/package metadata refresh."
+        elif [ "${SETUP_PLANNED_PACKAGE_REFRESH:-$SETUP_PLANNED_CORE}" = 1 ]; then
+            preflight_defer "NVIDIA driver candidate must be checked again after the planned package index refresh."
         else
             preflight_error "NVIDIA GPU is present, but a working driver or an installable driver candidate could not be confirmed."
         fi
@@ -2084,8 +2210,8 @@ cuda_preflight_check_driver() {
         fi
         if [ -n "$headers_candidate" ]; then
             preflight_info "Matching kernel headers are available: $headers_package"
-        elif [ "${SETUP_PLANNED_CORE:-0}" = 1 ]; then
-            preflight_defer "$headers_package availability must be rechecked after the core package metadata refresh."
+        elif [ "${SETUP_PLANNED_PACKAGE_REFRESH:-$SETUP_PLANNED_CORE}" = 1 ]; then
+            preflight_defer "$headers_package availability must be rechecked after the package index refresh."
         else
             preflight_error "NVIDIA driver installation requires $headers_package, but no matching package candidate is available."
         fi
@@ -2662,8 +2788,8 @@ if [ "$INSTALL_SUCCESS" = true ]; then
         print_info "Deleted temporary CUDA download directory: $CUDA_CACHE_DIR"
     fi
     print_info "✓ Installation complete!"
-    if [ "$NVIDIA_DRIVER_REBOOT_PENDING" = true ]; then
-        print_warning "Reboot pending: reboot before using the newly installed NVIDIA driver."
+    if [ -n "$NVIDIA_DRIVER_REBOOT_NOTICE" ]; then
+        print_warning "$NVIDIA_DRIVER_REBOOT_NOTICE"
     fi
 else
     print_error "❌ Installation had errors - check messages above"

@@ -46,8 +46,11 @@ if ! { exec 8<>/dev/tty; } 2>/dev/null; then
 fi
 TTY_OPEN=1
 DEPENDENCY_LABELS=(
+    "Upgrade OS Packages"
+    "Basic Tools"
+    "Build Dependencies"
     "Docker"
-    "Node.js 24"
+    "Node.js 26"
     "pnpm"
     "Bun"
     "Go"
@@ -57,6 +60,9 @@ DEPENDENCY_LABELS=(
     "Tmux"
 )
 DEPENDENCY_FLAGS=(
+    "--system-packages"
+    "--basic-tools"
+    "--build-deps"
     "--docker"
     "--node"
     "--pnpm"
@@ -67,13 +73,15 @@ DEPENDENCY_FLAGS=(
     "--neovim"
     "--tmux"
 )
-DEPENDENCY_SELECTED=(1 1 1 1 1 1 1 1 1)
+DEPENDENCY_SELECTED=(1 1 1 1 1 1 1 1 1 1 1 1)
+TMUX_INDEX=11
+TMUX_CONFIG_SELECTED=0
 
 CLI_LABELS=(
     "Arcee nac"
     "Claude Code"
     "DeepSeek Harness"
-    "Gemini CLI"
+    "Antigravity CLI"
     "Grok Build"
     "Kimi Code"
     "Meta Muse Code"
@@ -90,7 +98,7 @@ CLI_FLAGS=(
     "--arcee"
     "--claude"
     "--deepseek"
-    "--gemini"
+    "--agy"
     "--grok"
     "--kimi"
     "--muse"
@@ -130,14 +138,15 @@ no_clis_selected() {
 
 install_defaults_selected() {
     all_dependencies_selected &&
+        (( ! TMUX_CONFIG_SELECTED )) &&
         (( ASTRAL_UV_SELECTED )) &&
         no_clis_selected &&
         [ "$cuda_choice" = "default" ] &&
         [ "$python_choice" = "default" ]
 }
-CUDA_DEFAULT_VERSION="13.2"
-PYTHON_DEFAULT_VERSION="3.12.14"
-CUDA_GUIDANCE_LINE_ONE="Select 13.2 or type a custom CUDA version"
+CUDA_DEFAULT_VERSION="13.5"
+PYTHON_DEFAULT_VERSION="3.12.16"
+CUDA_GUIDANCE_LINE_ONE="Select 13.5 or type a custom CUDA version"
 CUDA_GUIDANCE_LINE_TWO="Up to 10 CUDA versions can be installed, comma separated, with the"
 CUDA_GUIDANCE_LINE_THREE="first in the list as the default CUDA option"
 PYTHON_GUIDANCE="Select $PYTHON_DEFAULT_VERSION or type a custom Python version"
@@ -150,7 +159,6 @@ editing=""
 status_message=""
 
 PANEL_WIDTH=80
-PANEL_HEIGHT=38
 MIN_COLUMNS=80
 MIN_ROWS=38
 FIELD_WIDTH=45
@@ -200,6 +208,10 @@ FOCUS_CONTROLS=(
     "dependency:6"
     "dependency:7"
     "dependency:8"
+    "dependency:9"
+    "dependency:10"
+    "dependency:11"
+    "tmux_config"
     "cuda_default"
     "cuda_custom"
     "cuda_field"
@@ -356,6 +368,10 @@ register_control_hitbox() {
     HITBOX_RIGHTS+=("$((left + ${#text} - 1))")
 }
 control_is_enabled() {
+    if [ "$1" = "tmux_config" ]; then
+        (( DEPENDENCY_SELECTED[TMUX_INDEX] ))
+        return
+    fi
     if [ "$1" = "install_defaults" ] && install_defaults_selected; then
         return 1
     fi
@@ -419,6 +435,7 @@ build_panel() {
     local content
     local custom_text
     local custom_installation_text
+    local tmux_config_text
     local default_text
     local field_text
     local active
@@ -469,7 +486,10 @@ build_panel() {
 
     append_separator "Install / Update Dependencies"
     append_blank_line
-    for ((row = 0; row < 3; row++)); do
+    for ((row = 0; row * 3 < ${#DEPENDENCY_LABELS[@]}; row++)); do
+        if (( row == 1 )); then
+            append_blank_line
+        fi
         cells=("" "" "")
         for ((column = 0; column < 3; column++)); do
             index=$((row * 3 + column))
@@ -478,7 +498,12 @@ build_panel() {
                 cells[column]="$CONTROL_TEXT"
             fi
         done
-        printf -v content '%-25.25s%-25.25s%-26.26s' "${cells[0]}" "${cells[1]}" "${cells[2]}"
+        tmux_config_text=""
+        if (( row == TMUX_INDEX / 3 )); then
+            checkbox_text "tmux_config" "$(( DEPENDENCY_SELECTED[TMUX_INDEX] && TMUX_CONFIG_SELECTED ))" "Tmux Config"
+            tmux_config_text="$CONTROL_TEXT"
+        fi
+        printf -v content '%-25.25s%-23.23s%-28.28s' "${cells[0]}" "${cells[1]}" "${cells[2]} $tmux_config_text"
         PANEL_LINES+=("│ ${content} │")
         for ((column = 0; column < 3; column++)); do
             index=$((row * 3 + column))
@@ -486,9 +511,9 @@ build_panel() {
                 register_control_hitbox "dependency:$index" "${cells[$column]}"
             fi
         done
+        register_control_hitbox "tmux_config" "$tmux_config_text"
     done
     append_blank_line
-
     append_separator "CUDA Version"
     append_blank_line
     active=0
@@ -562,7 +587,9 @@ build_panel() {
 
     append_blank_line
     append_separator "Coding CLIs"
-    append_blank_line
+    if (( terminal_rows > MIN_ROWS )); then
+        append_blank_line
+    fi
     for ((row = 0; row < 5; row++)); do
         cells=("" "" "")
         for ((column = 0; column < 3; column++)); do
@@ -581,8 +608,9 @@ build_panel() {
             fi
         done
     done
-    append_blank_line
-
+    if (( terminal_rows > MIN_ROWS + 1 )); then
+        append_blank_line
+    fi
     append_separator "Controls"
     if [ -n "$status_message" ]; then
         center_content "$status_message"
@@ -618,23 +646,23 @@ style_panel_line() {
             title="Install / Update Dependencies"
             is_border=1
             ;;
-        12)
+        14)
             title="CUDA Version"
             is_border=1
             ;;
-        20)
+        22)
             title="Python Version"
             is_border=1
             ;;
-        27)
+        29)
             title="Coding CLIs"
             is_border=1
             ;;
-        35)
+        "$((PANEL_HEIGHT - 3))")
             title="Controls"
             is_border=1
             ;;
-        37)
+        "$((PANEL_HEIGHT - 1))")
             is_border=1
             ;;
     esac
@@ -652,7 +680,7 @@ style_panel_line() {
 
     body="${line#│}"
     body="${body%│}"
-    if (( line_index == 36 )); then
+    if (( line_index == PANEL_HEIGHT - 2 )); then
         if [ -n "$status_message" ]; then
             body="${STYLE_ALERT}${body}${STYLE_RESET}"
         else
@@ -660,7 +688,7 @@ style_panel_line() {
         fi
     elif (( line_index == 4 )) && install_defaults_selected; then
         body="${STYLE_MUTED}${body}${STYLE_RESET}"
-    elif (( line_index == 5 || line_index == 16 || line_index == 17 || line_index == 18 || line_index == 25 )); then
+    elif (( line_index == 5 || line_index == 18 || line_index == 19 || line_index == 20 || line_index == 27 )); then
         body="${STYLE_MUTED}${body}${STYLE_RESET}"
     else
         if [ -n "$FOCUSED_TEXT" ] && [[ "$body" == *"$FOCUSED_TEXT"* ]]; then
@@ -679,10 +707,12 @@ style_panel_line() {
             body="${body//"[X]"/${STYLE_SELECTED}[X]${STYLE_RESET}}"
         fi
     fi
-    if (( line_index == 14 )) && [ "$cuda_choice" != "custom" ]; then
+    if (( line_index == 16 )) && [ "$cuda_choice" != "custom" ]; then
         disabled_field="$CUDA_FIELD_BOX"
-    elif (( line_index == 22 )) && [ "$python_choice" != "custom" ]; then
+    elif (( line_index == 24 )) && [ "$python_choice" != "custom" ]; then
         disabled_field="$PYTHON_FIELD_BOX"
+    elif (( ! DEPENDENCY_SELECTED[TMUX_INDEX] )); then
+        disabled_field="[ ] Tmux Config"
     fi
     if [ -n "$disabled_field" ] && [[ "$body" == *"$disabled_field"* ]]; then
         before="${body%%"$disabled_field"*}"
@@ -732,9 +762,10 @@ draw_screen() {
     fi
 
     terminal_too_small=0
+    build_panel
+    PANEL_HEIGHT=${#PANEL_LINES[@]}
     panel_top=$(( (terminal_rows - PANEL_HEIGHT) / 2 + 1 ))
     panel_left=$(( (terminal_columns - PANEL_WIDTH) / 2 + 1 ))
-    build_panel
     for ((line_index = 0; line_index < ${#PANEL_LINES[@]}; line_index++)); do
         style_panel_line "${PANEL_LINES[$line_index]}" "$line_index"
         printf '\033[%d;%dH%s' \
@@ -749,7 +780,7 @@ draw_screen() {
         if (( cursor_offset > FIELD_WIDTH - 1 )); then
             cursor_offset=$((FIELD_WIDTH - 1))
         fi
-        cursor_row=$((panel_top + 14))
+        cursor_row=$((panel_top + 16))
         cursor_column=$((panel_left + 30 + cursor_offset))
         printf '\033[?25h\033[%d;%dH' "$cursor_row" "$cursor_column" >&"$TTY_FD"
     elif [ "$editing" = "python" ]; then
@@ -758,7 +789,7 @@ draw_screen() {
         if (( cursor_offset > FIELD_WIDTH - 1 )); then
             cursor_offset=$((FIELD_WIDTH - 1))
         fi
-        cursor_row=$((panel_top + 22))
+        cursor_row=$((panel_top + 24))
         cursor_column=$((panel_left + 32 + cursor_offset))
         printf '\033[?25h\033[%d;%dH' "$cursor_row" "$cursor_column" >&"$TTY_FD"
     fi
@@ -1215,6 +1246,7 @@ select_install_defaults() {
     for ((index = 0; index < ${#DEPENDENCY_SELECTED[@]}; index++)); do
         DEPENDENCY_SELECTED[index]=1
     done
+    TMUX_CONFIG_SELECTED=0
     for ((index = 0; index < ${#CLI_SELECTED[@]}; index++)); do
         CLI_SELECTED[index]=0
     done
@@ -1262,9 +1294,13 @@ finish_setup() {
     done
     if (( status == 0 )); then
         printf '\nInstallation complete.\n'
-        printf 'A system reboot is recommended before using the installed environment.\n'
     else
         printf '\nSetup stopped with status %d. Completed changes have not been rolled back.\n' "$status" >&2
+    fi
+    if [ -n "${SETUP_PREFLIGHT_STATE_DIR:-}" ] && [ -s "$SETUP_PREFLIGHT_STATE_DIR/cuda-reboot" ]; then
+        cat -- "$SETUP_PREFLIGHT_STATE_DIR/cuda-reboot"
+    elif (( status == 0 )); then
+        printf 'A system reboot is recommended before using the installed environment.\n'
     fi
     if [ -n "${SETUP_PREFLIGHT_STATE_DIR:-}" ]; then
         rm -rf -- "$SETUP_PREFLIGHT_STATE_DIR"
@@ -1281,6 +1317,9 @@ run_command() {
     local SETUP_PREFLIGHT_DEFERRED_FILE=""
 
     shift 3
+    if [ "$script_path" = "$CUDA_INSTALLER" ]; then
+        local -x SETUP_CUDA_REBOOT_FILE="$SETUP_PREFLIGHT_STATE_DIR/cuda-reboot"
+    fi
     if [ "$phase" = preflight ]; then
         SETUP_PREFLIGHT_STATUS[stage_index]=RUNNING
         export SETUP_PREFLIGHT_DEFERRED_FILE="$SETUP_PREFLIGHT_STATE_DIR/$stage_index"
@@ -1324,8 +1363,11 @@ perform_installation() {
     local index
     local cli_selected_count=0
     local preflight_failed=0
-    local planned_node="${DEPENDENCY_SELECTED[1]}"
-    local planned_pnpm="${DEPENDENCY_SELECTED[2]}"
+    local planned_basic="${DEPENDENCY_SELECTED[1]}"
+    local planned_build="${DEPENDENCY_SELECTED[2]}"
+    local planned_node="${DEPENDENCY_SELECTED[4]}"
+    local planned_pnpm="${DEPENDENCY_SELECTED[5]}"
+    local planned_bun="${DEPENDENCY_SELECTED[6]}"
     local recheck_dependencies=0
     local -a dependency_args=(-y)
     local -a cuda_args=(-y)
@@ -1366,13 +1408,19 @@ perform_installation() {
     fi
 
     if all_dependencies_selected; then
-        dependency_args+=("--all")
+        dependency_args+=("--all" "--tmux")
     else
         for ((index = 0; index < ${#DEPENDENCY_SELECTED[@]}; index++)); do
             if (( DEPENDENCY_SELECTED[index] )); then
                 dependency_args+=("${DEPENDENCY_FLAGS[$index]}")
             fi
         done
+    fi
+    if (( DEPENDENCY_SELECTED[TMUX_INDEX] && TMUX_CONFIG_SELECTED )); then
+        dependency_args+=("--tmux-config")
+    fi
+    if (( planned_node )); then
+        dependency_args+=("--nvm-update")
     fi
 
     if [ "$cuda_choice" = "default" ]; then
@@ -1390,6 +1438,8 @@ perform_installation() {
         else
             python_args+=("--uv")
         fi
+    else
+        python_args+=("--no-uv")
     fi
     if [ "$python_choice" = "default" ]; then
         python_args+=("$PYTHON_DEFAULT_VERSION")
@@ -1446,18 +1496,18 @@ perform_installation() {
         fi
     fi
     refresh_runtime_paths
-    SETUP_PLANNED_CORE=1 SETUP_PLANNED_NODE="$planned_node" SETUP_PLANNED_PNPM="$planned_pnpm" \
+    SETUP_PLANNED_CORE="$planned_basic" SETUP_PLANNED_NODE="$planned_node" SETUP_PLANNED_PNPM="$planned_pnpm" \
         run_command 0 preflight "$DEPENDENCY_INSTALLER" --preflight "${dependency_args[@]}" || preflight_failed=1
     if [ "$cuda_choice" != none ]; then
-        SETUP_PLANNED_CORE=1 \
+        SETUP_PLANNED_CORE="$planned_basic" SETUP_PLANNED_PACKAGE_REFRESH=1 \
             run_command 1 preflight "$CUDA_INSTALLER" --preflight "${cuda_args[@]}" || preflight_failed=1
     fi
     if [ "${SETUP_INSTALL_STATUS[2]}" != SKIPPED ]; then
-        SETUP_PLANNED_CORE=1 \
+        SETUP_PLANNED_CORE="$planned_basic" SETUP_PLANNED_BUILD_DEPS="$planned_build" \
             run_command 2 preflight "$PYTHON_INSTALLER" --preflight "${python_args[@]}" || preflight_failed=1
     fi
     if (( cli_selected_count > 0 )); then
-        SETUP_PLANNED_CORE=1 SETUP_PLANNED_NODE="$planned_node" SETUP_PLANNED_PNPM="$planned_pnpm" \
+        SETUP_PLANNED_CORE="$planned_basic" SETUP_PLANNED_NODE="$planned_node" SETUP_PLANNED_PNPM="$planned_pnpm" SETUP_PLANNED_BUN="$planned_bun" \
             run_command 3 preflight "$CLI_INSTALLER" --preflight "${cli_args[@]}" || preflight_failed=1
     fi
     if (( preflight_failed )); then
@@ -1531,6 +1581,9 @@ activate_focused() {
         dependency:*)
             index="${control#dependency:}"
             DEPENDENCY_SELECTED[index]=$((1 - DEPENDENCY_SELECTED[index]))
+            ;;
+        tmux_config)
+            TMUX_CONFIG_SELECTED=$((1 - TMUX_CONFIG_SELECTED))
             ;;
         cuda_default)
             if [ "$cuda_choice" = "default" ]; then
