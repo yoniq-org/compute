@@ -112,6 +112,7 @@ CLI_FLAGS=(
     "--qwen"
 )
 CLI_SELECTED=(0 0 0 0 0 0 0 0 0 0 0 0 0 0 0)
+PIP_SELECTED=1
 ASTRAL_UV_SELECTED=1
 
 all_dependencies_selected() {
@@ -139,6 +140,7 @@ no_clis_selected() {
 install_defaults_selected() {
     all_dependencies_selected &&
         (( ! TMUX_CONFIG_SELECTED )) &&
+        (( PIP_SELECTED )) &&
         (( ASTRAL_UV_SELECTED )) &&
         no_clis_selected &&
         [ "$cuda_choice" = "default" ] &&
@@ -218,6 +220,7 @@ FOCUS_CONTROLS=(
     "python_default"
     "python_custom"
     "python_field"
+    "pip"
     "astral_uv"
     "cli:0"
     "cli:1"
@@ -577,11 +580,14 @@ build_panel() {
     register_control_hitbox "python_default" "$default_text"
     register_control_hitbox "python_custom" "$custom_text"
     register_control_hitbox "python_field" "$PYTHON_FIELD_BOX"
+    checkbox_text "pip" "$PIP_SELECTED" "PIP"
+    printf -v content '%-76.76s' "$CONTROL_TEXT"
+    PANEL_LINES+=("│ ${content} │")
+    register_control_hitbox "pip" "$CONTROL_TEXT"
     checkbox_text "astral_uv" "$ASTRAL_UV_SELECTED" "Astral UV"
     printf -v content '%-76.76s' "$CONTROL_TEXT"
     PANEL_LINES+=("│ ${content} │")
     register_control_hitbox "astral_uv" "$CONTROL_TEXT"
-    append_blank_line
     align_with_controls "$PYTHON_GUIDANCE"
     PANEL_LINES+=("│${ALIGNED_CONTENT}│")
 
@@ -1129,7 +1135,7 @@ edit_version() {
         case "$KEY" in
             mouse)
                 if focus_mouse_control && [ "$MOUSE_CONTROL" != "${kind}_field" ]; then
-                    if [ "$MOUSE_CONTROL" = "astral_uv" ]; then
+                    if [[ "$MOUSE_CONTROL" = pip || "$MOUSE_CONTROL" = astral_uv ]]; then
                         activate_focused "mouse"
                         set_focus_control "${kind}_field"
                         draw_screen
@@ -1250,6 +1256,7 @@ select_install_defaults() {
     for ((index = 0; index < ${#CLI_SELECTED[@]}; index++)); do
         CLI_SELECTED[index]=0
     done
+    PIP_SELECTED=1
     ASTRAL_UV_SELECTED=1
     cuda_choice="default"
     cuda_buffer=""
@@ -1299,7 +1306,7 @@ finish_setup() {
     fi
     if [ -n "${SETUP_PREFLIGHT_STATE_DIR:-}" ] && [ -s "$SETUP_PREFLIGHT_STATE_DIR/cuda-reboot" ]; then
         cat -- "$SETUP_PREFLIGHT_STATE_DIR/cuda-reboot"
-    elif (( status == 0 )); then
+    elif (( status == 0 )) && [ "${SETUP_INSTALL_STATUS[0]}" != SKIPPED ]; then
         printf 'A system reboot is recommended before using the installed environment.\n'
     fi
     if [ -n "${SETUP_PREFLIGHT_STATE_DIR:-}" ]; then
@@ -1432,14 +1439,24 @@ perform_installation() {
         done
     fi
 
-    if (( ASTRAL_UV_SELECTED )); then
-        if [ "$python_choice" = "none" ]; then
-            python_args+=("--uv-only")
-        else
-            python_args+=("--uv")
+    if [ "$python_choice" = none ]; then
+        if (( PIP_SELECTED )); then
+            python_args+=(--pip-only)
+            if (( ASTRAL_UV_SELECTED )); then python_args+=(--uv); fi
+        elif (( ASTRAL_UV_SELECTED )); then
+            python_args+=(--uv-only)
         fi
     else
-        python_args+=("--no-uv")
+        if (( PIP_SELECTED )); then
+            python_args+=(--pip)
+        else
+            python_args+=(--no-pip)
+        fi
+        if (( ASTRAL_UV_SELECTED )); then
+            python_args+=(--uv)
+        else
+            python_args+=(--no-uv)
+        fi
     fi
     if [ "$python_choice" = "default" ]; then
         python_args+=("$PYTHON_DEFAULT_VERSION")
@@ -1463,15 +1480,21 @@ perform_installation() {
     fi
 
     leave_tui
-    SETUP_STAGE_LABELS=("Core/development dependencies" "CUDA" "Python / Astral UV" "Coding CLIs")
+    SETUP_STAGE_LABELS=("Core/development dependencies" "CUDA" "Python / pip / Astral UV" "Coding CLIs")
     SETUP_PREFLIGHT_STATUS=("NOT RUN" "NOT RUN" "NOT RUN" "NOT RUN")
     SETUP_INSTALL_STATUS=("NOT RUN" "NOT RUN" "NOT RUN" "NOT RUN")
     SETUP_PREFLIGHT_STATE_DIR=""
+    # A standalone pip update only needs the current Python (and optionally uv).
+    if (( PIP_SELECTED && ${#dependency_args[@]} == 1 && cli_selected_count == 0 )) &&
+       [ "$python_choice" = none ] && [ "$cuda_choice" = none ]; then
+        SETUP_PREFLIGHT_STATUS[0]=SKIPPED
+        SETUP_INSTALL_STATUS[0]=SKIPPED
+    fi
     if [ "$cuda_choice" = none ]; then
         SETUP_PREFLIGHT_STATUS[1]=SKIPPED
         SETUP_INSTALL_STATUS[1]=SKIPPED
     fi
-    if [ "$python_choice" = none ] && (( ! ASTRAL_UV_SELECTED )); then
+    if [ "$python_choice" = none ] && (( ! PIP_SELECTED && ! ASTRAL_UV_SELECTED )); then
         SETUP_PREFLIGHT_STATUS[2]=SKIPPED
         SETUP_INSTALL_STATUS[2]=SKIPPED
     fi
@@ -1489,15 +1512,17 @@ perform_installation() {
     fi
 
     printf 'Checking all selected components before installation.\n'
-    if (( EUID != 0 )) && command -v sudo >/dev/null 2>&1; then
+    if [ "${SETUP_INSTALL_STATUS[0]}" != SKIPPED ] && (( EUID != 0 )) && command -v sudo >/dev/null 2>&1; then
         if ! sudo -v; then
             printf 'Error: could not obtain sudo access for system installation.\n' >&2
             preflight_failed=1
         fi
     fi
     refresh_runtime_paths
-    SETUP_PLANNED_CORE="$planned_basic" SETUP_PLANNED_NODE="$planned_node" SETUP_PLANNED_PNPM="$planned_pnpm" \
-        run_command 0 preflight "$DEPENDENCY_INSTALLER" --preflight "${dependency_args[@]}" || preflight_failed=1
+    if [ "${SETUP_INSTALL_STATUS[0]}" != SKIPPED ]; then
+        SETUP_PLANNED_CORE="$planned_basic" SETUP_PLANNED_NODE="$planned_node" SETUP_PLANNED_PNPM="$planned_pnpm" \
+            run_command 0 preflight "$DEPENDENCY_INSTALLER" --preflight "${dependency_args[@]}" || preflight_failed=1
+    fi
     if [ "$cuda_choice" != none ]; then
         SETUP_PLANNED_CORE="$planned_basic" SETUP_PLANNED_PACKAGE_REFRESH=1 \
             run_command 1 preflight "$CUDA_INSTALLER" --preflight "${cuda_args[@]}" || preflight_failed=1
@@ -1518,9 +1543,11 @@ perform_installation() {
     if [ "${SETUP_PREFLIGHT_STATUS[0]}" = DEFERRED ]; then
         recheck_dependencies=1
     fi
-    SETUP_RECHECK_PREFLIGHT="$recheck_dependencies" \
-        run_command 0 installation "$DEPENDENCY_INSTALLER" "${dependency_args[@]}" || return $?
-    refresh_runtime_paths
+    if [ "${SETUP_INSTALL_STATUS[0]}" != SKIPPED ]; then
+        SETUP_RECHECK_PREFLIGHT="$recheck_dependencies" \
+            run_command 0 installation "$DEPENDENCY_INSTALLER" "${dependency_args[@]}" || return $?
+        refresh_runtime_paths
+    fi
     if [ "${SETUP_PREFLIGHT_STATUS[0]}" = DEFERRED ]; then
         SETUP_PREFLIGHT_STATUS[0]=CONFIRMED
     fi
@@ -1618,6 +1645,9 @@ activate_focused() {
             ;;
         python_field)
             edit_version "python" "$python_choice" "$python_buffer"
+            ;;
+        pip)
+            PIP_SELECTED=$((1 - PIP_SELECTED))
             ;;
         astral_uv)
             ASTRAL_UV_SELECTED=$((1 - ASTRAL_UV_SELECTED))

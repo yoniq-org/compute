@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Script: 03_install_python.sh
-# Purpose: Install Python via pyenv and install or update standalone uv
+# Purpose: Install Python via pyenv, install or update pip, and manage standalone uv
 
 set -o pipefail
 
@@ -26,7 +26,9 @@ is_valid_python_version_arg() {
 PYTHON_DEFAULT_VERSION="3.12.16"
 PREFLIGHT=false
 AUTO_YES=false
-INSTALL_UV_SELECTED=true
+INSTALL_UV_SELECTED=""
+INSTALL_PIP_SELECTED=""
+PIP_ONLY=false
 UV_ONLY=false
 PYTHON_VERSION_ARG=""
 for arg in "$@"; do
@@ -43,16 +45,29 @@ for arg in "$@"; do
         --uv-only)
             UV_ONLY=true
             ;;
+        --pip)
+            INSTALL_PIP_SELECTED=true
+            ;;
+        --no-pip)
+            INSTALL_PIP_SELECTED=false
+            ;;
+        --pip-only)
+            PIP_ONLY=true
+            ;;
         --preflight)
             PREFLIGHT=true
             ;;
         -h|--help)
-            echo "Usage: $0 [-y|--auto] [--preflight] [--uv|--no-uv] [python-version]"
+            echo "Usage: $0 [-y|--auto] [--preflight] [--pip|--no-pip] [--uv|--no-uv] [python-version]"
+            echo "       $0 [-y|--auto] [--preflight] --pip-only [--uv]"
             echo "       $0 [-y|--auto] [--preflight] --uv-only"
             echo "  -y, --auto        Automatically accept install and update prompts"
             echo "  --preflight       Check prerequisites without installing or changing Python"
+            echo "  --pip             Install or upgrade pip for the selected Python (default)"
+            echo "  --no-pip          Skip the pip install or upgrade"
+            echo "  --pip-only        Use the current python3 without installing or configuring Python"
             echo "  --uv              Install or update uv alongside Python (default)"
-            echo "  --no-uv           Skip uv and only handle Python"
+            echo "  --no-uv           Skip uv"
             echo "  --uv-only         Install or update uv without configuring Python/pyenv"
             echo "  python-version    Select custom Python version (default: $PYTHON_DEFAULT_VERSION)"
             exit 0
@@ -73,14 +88,21 @@ for arg in "$@"; do
     esac
 done
 
-if [ "$UV_ONLY" = true ] && [ -n "$PYTHON_VERSION_ARG" ]; then
-    print_error "--uv-only cannot be combined with a Python version."
-    exit 1
+if [ "$UV_ONLY" = true ]; then
+    if [[ -n "$PYTHON_VERSION_ARG" || "$INSTALL_UV_SELECTED" = false || "$INSTALL_PIP_SELECTED" = true || "$PIP_ONLY" = true ]]; then
+        print_error "--uv-only cannot be combined with a Python version, --no-uv, or a pip install. Use --pip-only --uv for both tools."
+        exit 1
+    fi
+    INSTALL_PIP_SELECTED=false
+elif [ "$PIP_ONLY" = true ]; then
+    if [[ -n "$PYTHON_VERSION_ARG" || "$INSTALL_PIP_SELECTED" = false ]]; then
+        print_error "--pip-only cannot be combined with a Python version or --no-pip."
+        exit 1
+    fi
+    INSTALL_UV_SELECTED="${INSTALL_UV_SELECTED:-false}"
 fi
-if [ "$UV_ONLY" = true ] && [ "$INSTALL_UV_SELECTED" = false ]; then
-    print_error "--uv-only cannot be combined with --no-uv."
-    exit 1
-fi
+INSTALL_PIP_SELECTED="${INSTALL_PIP_SELECTED:-true}"
+INSTALL_UV_SELECTED="${INSTALL_UV_SELECTED:-true}"
 
 NEEDS_PATH_UPDATE=false
 PYENV_EXPECTED=false
@@ -105,6 +127,14 @@ if [ "$PREFLIGHT" = true ]; then
 fi
 
 reload_shell_env() {
+    if [ "$PIP_ONLY" = true ]; then
+        # Preserve the caller's active Python (including a virtual environment).
+        # Only append uv's usual locations when it was selected alongside pip.
+        if [ "$INSTALL_UV_SELECTED" = true ]; then
+            export PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin"
+        fi
+        return 0
+    fi
     if [ "$UV_ONLY" = true ]; then
         export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
         return 0
@@ -161,6 +191,7 @@ PYTHON_HEALTH_REASON=""
 check_python_health() {
     local binary="$1"
     local expected_version="$2"
+    local allow_pip_bootstrap="${3:-$INSTALL_PIP_SELECTED}"
     local actual_version
 
     PYTHON_HEALTH_REASON=""
@@ -197,7 +228,8 @@ PY
         PYTHON_HEALTH_REASON="venv is unavailable"
         return 1
     fi
-    if ! "$binary" -m pip --version >/dev/null 2>&1; then
+    # A selected pip step can bootstrap a missing pip via ensurepip.
+    if [ "$allow_pip_bootstrap" = false ] && ! "$binary" -m pip --version >/dev/null 2>&1; then
         PYTHON_HEALTH_REASON="pip is unavailable"
         return 1
     fi
@@ -569,6 +601,52 @@ PY
     NEEDS_PATH_UPDATE=true
 }
 
+install_pip() {
+    local binary="$1" executable choice bootstrap=false
+    if [ -z "$binary" ]; then
+        print_error "PIP requires python3. Select a Python version in setup or activate an existing Python environment."
+        return 1
+    fi
+    if [ "$PREFLIGHT" = false ] && [ "$AUTO_YES" = false ]; then
+        read -r -p "Install or upgrade pip for $binary? (y/n): " choice
+        if [[ ! "$choice" =~ ^[Yy]$ ]]; then
+            print_info "Skipped pip."
+            return 0
+        fi
+    fi
+    # Follow the selected shim to its interpreter and respect externally managed installations.
+    if ! executable=$("$binary" -B - <<'PY'
+import sys
+import sysconfig
+from pathlib import Path
+
+marker = Path(sysconfig.get_path("stdlib")) / "EXTERNALLY-MANAGED"
+if sys.prefix == sys.base_prefix and marker.is_file():
+    sys.exit("This Python is managed externally. Select a pyenv Python or activate a virtual environment to update pip.")
+print(sys.executable)
+PY
+    ); then
+        print_error "Cannot manage pip with $binary."
+        return 1
+    fi
+    if ! "$executable" -B -m pip --version >/dev/null 2>&1; then
+        if ! "$executable" -B -m ensurepip --version >/dev/null 2>&1; then
+            print_error "PIP requires pip or ensurepip in $executable."
+            return 1
+        fi
+        bootstrap=true
+    fi
+    if [ "$PREFLIGHT" = true ]; then
+        preflight_info "pip can be installed or upgraded for $executable"
+        return 0
+    fi
+    print_info "Installing or upgrading pip for $executable"
+    if [ "$bootstrap" = true ]; then
+        "$executable" -m ensurepip --default-pip || return 1
+    fi
+    "$executable" -m pip install --upgrade pip
+}
+
 install_uv() {
     local action="Install"
     local choice version
@@ -707,7 +785,7 @@ preflight_python() {
     local target="$1"
     local current_binary=""
     local pyenv_binary=""
-    local needs_install=true
+    local reusable_python=""
     local install_tool
     local active_pyenv_root=""
 
@@ -719,26 +797,29 @@ preflight_python() {
     current_binary=$(command -v python3 2>/dev/null || true)
     if [ -n "$current_binary" ]; then
         if check_python_health "$current_binary" "$target"; then
-            preflight_info "Healthy exact Python $target already exists at $current_binary; no network or builder update is required"
-            needs_install=false
+            preflight_info "Healthy exact Python $target already exists at $current_binary"
+            reusable_python="$current_binary"
         else
             preflight_info "python3 at $current_binary cannot be reused for Python $target: $PYTHON_HEALTH_REASON"
         fi
     fi
 
-    if [ "$needs_install" = true ] && command -v pyenv >/dev/null 2>&1; then
+    if [ -z "$reusable_python" ] && command -v pyenv >/dev/null 2>&1; then
         if pyenv_binary=$(find_pyenv_python "$target"); then
             if check_python_health "$pyenv_binary" "$target"; then
-                preflight_info "Healthy exact pyenv Python $target already exists at $pyenv_binary; no network or builder update is required"
-                needs_install=false
+                preflight_info "Healthy exact pyenv Python $target already exists at $pyenv_binary"
+                reusable_python="$pyenv_binary"
             else
                 preflight_info "Installed pyenv Python $target is not reusable: $PYTHON_HEALTH_REASON"
             fi
         fi
     fi
-
-
-    [ "$needs_install" = true ] || return 0
+    if [ -n "$reusable_python" ]; then
+        if [ "$INSTALL_PIP_SELECTED" = true ]; then
+            install_pip "$reusable_python" || preflight_error "Cannot update pip for the selected Python."
+        fi
+        return 0
+    fi
     if command -v pyenv >/dev/null 2>&1; then
         active_pyenv_root=$(pyenv_root_path 2>/dev/null || true)
     else
@@ -793,13 +874,13 @@ run_preflight() {
     local status=0
 
     preflight_init "Python"
-    if [ "$UV_ONLY" = true ]; then
-        preflight_uv
-    else
+    if [ "$PIP_ONLY" = true ]; then
+        install_pip "$(command -v python3)" || preflight_error "PIP needs a usable Python environment."
+    elif [ "$UV_ONLY" = false ]; then
         preflight_python "$target" || status=1
-        if [ "$INSTALL_UV_SELECTED" = true ]; then
-            preflight_uv || status=1
-        fi
+    fi
+    if [ "$INSTALL_UV_SELECTED" = true ]; then
+        preflight_uv || status=1
     fi
 
     preflight_finish
@@ -821,9 +902,14 @@ fi
 
 reload_shell_env
 
-if [ "$UV_ONLY" = true ]; then
-    install_uv
-    exit $?
+if [ "$PIP_ONLY" = true ] || [ "$UV_ONLY" = true ]; then
+    if [ "$INSTALL_PIP_SELECTED" = true ]; then
+        install_pip "$(command -v python3)" || exit 1
+    fi
+    if [ "$INSTALL_UV_SELECTED" = true ]; then
+        install_uv || exit 1
+    fi
+    exit 0
 fi
 
 print_info "Checking pyenv availability..."
@@ -1008,7 +1094,9 @@ restore_previous_pyenv_global() {
 }
 
 echo ""
-# Step 3: Install or update uv
+if [ "$INSTALL_PIP_SELECTED" = true ]; then
+    install_pip "$PYTHON_PATH" || ALL_GOOD=false
+fi
 if [ "$INSTALL_UV_SELECTED" = true ]; then
     if ! install_uv; then
         ALL_GOOD=false
@@ -1048,7 +1136,7 @@ else
 fi
 
 ACTIVE_COMMAND_PYTHON=$(command -v python3 2>/dev/null || true)
-if [ -n "$ACTIVE_COMMAND_PYTHON" ] && check_python_health "$ACTIVE_COMMAND_PYTHON" "$TARGET_PYTHON_VERSION"; then
+if [ -n "$ACTIVE_COMMAND_PYTHON" ] && check_python_health "$ACTIVE_COMMAND_PYTHON" "$TARGET_PYTHON_VERSION" false; then
     ACTIVE_PYTHON_VERSION=$(python_version_for_binary "$ACTIVE_COMMAND_PYTHON")
     print_info "  ✓ python3: Python $ACTIVE_PYTHON_VERSION"
     print_info "    Location: $ACTIVE_COMMAND_PYTHON"

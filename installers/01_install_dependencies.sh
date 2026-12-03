@@ -1264,9 +1264,7 @@ EOF
             exit 1
         fi
 
-        NPM_VERSION="$(npm -v 2>/dev/null)"
         print_info "✓ Node.js ready: $NODE_VERSION"
-        print_info "npm version: $NPM_VERSION"
     else
         print_info "Skipped Node.js installation/update"
     fi
