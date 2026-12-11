@@ -2071,8 +2071,8 @@ install_h200_qwen_sglang_pr_22121() {
 }
 
 install_h200_qwen_vllm() {
-    print_info "Installing the pinned GitHub vLLM commit for Qwen..."
-    install_vllm_pinned_commit_python311_compatible || return 1
+    print_info "Installing vLLM 0.34.0 for H200 Qwen..."
+    run_uv_install "vllm==0.34.0" --torch-backend=auto || return 1
 }
 
 install_h200_radixark_qwen_sglang() {

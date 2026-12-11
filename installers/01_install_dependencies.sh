@@ -86,6 +86,9 @@ PNPM_INSTALL_URL="https://get.pnpm.io/install.sh"
 PNPM_INSTALL_HOME="${PNPM_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/pnpm}"
 BUN_INSTALL_URL="https://bun.com/install"
 RUSTUP_INSTALL_URL="https://sh.rustup.rs"
+GH_APT_URL="https://cli.github.com/packages"
+GIT_LFS_APT_URL="https://packagecloud.io/github/git-lfs/ubuntu"
+GIT_LFS_KEY_URL="https://packagecloud.io/github/git-lfs/gpgkey"
 GO_RELEASE_INDEX_URL="https://go.dev/dl/?mode=json"
 GO_DOWNLOAD_BASE_URL="https://go.dev/dl"
 NODE_RELEASE_INDEX_URL="https://nodejs.org/dist/index.tab"
@@ -103,7 +106,7 @@ print_usage() {
     echo "  --preflight      Check prerequisites without installing or changing files"
     echo "  --all            Enable every optional section"
     echo "  --system-packages  Upgrade system packages"
-    echo "  --basic-tools      Install basic Linux utilities"
+    echo "  --basic-tools      Install basic Linux utilities (Ubuntu: update upstream gh and git-lfs, then hold them)"
     echo "  --build-deps       Install missing build dependencies"
     echo "  --docker         Enable Docker Engine installation"
     echo "  --node           Enable Node.js 26 installation/update"
@@ -272,7 +275,7 @@ configure_dependency_package_lists() {
     fi
 }
 
-docker_ubuntu_codename() {
+ubuntu_codename() {
     local codename=""
     if [ -f /etc/os-release ]; then
         source /etc/os-release
@@ -428,7 +431,7 @@ preflight_check_package_candidate() {
     local query_output=""
 
     if [ "$OS_TYPE" = "ubuntu" ]; then
-        if dpkg-query -W -f='${Status}\n' "$pkg" 2>/dev/null | grep -q "install ok installed"; then
+        if [ "$(dpkg-query -W -f='${db:Status-Status}' "$pkg" 2>/dev/null)" = installed ]; then
             preflight_info "$pkg is already installed"
             return 0
         fi
@@ -550,7 +553,7 @@ preflight_check_docker() {
     fi
 
     if [ "$OS_TYPE" = "ubuntu" ]; then
-        codename="$(docker_ubuntu_codename)"
+        codename="$(ubuntu_codename)"
         if [ -z "$codename" ]; then
             preflight_error "Could not determine the Ubuntu codename required by Docker's repository"
         else
@@ -797,6 +800,17 @@ run_preflight() {
         if section_selected "$SELECT_BASIC_TOOLS"; then
             planned_curl=1
             preflight_check_package_candidates "${BASIC_LINUX_ESSENTIALS[@]}"
+            if [ "$OS_TYPE" = ubuntu ]; then
+                preflight_command flock 0 || :
+                if [ -s /etc/ssl/certs/ca-certificates.crt ]; then
+                    preflight_check_url "GitHub CLI signing key" "$GH_APT_URL/githubcli-archive-keyring.gpg"
+                    preflight_check_url "GitHub CLI APT repository" "$GH_APT_URL/dists/stable/InRelease"
+                    preflight_check_url "Git LFS signing key" "$GIT_LFS_KEY_URL"
+                    preflight_check_url "Git LFS APT repository" "$GIT_LFS_APT_URL/dists/$(ubuntu_codename)/InRelease"
+                else
+                    preflight_defer "Checking upstream gh and git-lfs sources after Basic Tools installs CA certificates"
+                fi
+            fi
         fi
         if [ "$OS_TYPE" = "ubuntu" ] && section_selected "$SELECT_DOCKER"; then
             planned_curl=1
@@ -876,9 +890,85 @@ if section_selected "$SELECT_SYSTEM_PACKAGES" && confirm_package_action "Upgrade
     print_info "✓ System packages upgraded"
 fi
 
+# Keep this transaction scoped to Basic Tools. A regular APT upgrade respects the holds.
+install_basic_tools() (
+    if [ "$OS_TYPE" != ubuntu ]; then
+        $PKG_INSTALL_CMD "${BASIC_LINUX_ESSENTIALS[@]}"
+        return $?
+    fi
+
+    local work arch suite previous_holds package version configured_sources
+    local gh_key=githubcli-archive-keyring.gpg lfs_key=github_git-lfs-archive-keyring.asc
+    local -a packages=() holds_to_restore=() repo_options=()
+    local -A publishers=([gh]="$GH_APT_URL" [git-lfs]="$GIT_LFS_APT_URL")
+    if ! command -v curl >/dev/null || [ ! -s /etc/ssl/certs/ca-certificates.crt ]; then
+        $PKG_INSTALL_CMD ca-certificates curl || return 1
+    fi
+
+    exec 9</etc/apt/sources.list.d || return 1
+    flock -x 9 || return 1
+    work="$(mktemp -d /tmp/basic-tools.XXXXXXXX)" || return 1
+    trap '
+        rm -rf -- "$work"
+        if (( ${#holds_to_restore[@]} )); then
+            sudo apt-mark hold "${holds_to_restore[@]}" || exit 1
+        fi
+    ' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
+
+    arch="$(dpkg --print-architecture)" || return 1
+    suite="$(ubuntu_codename)" && [ -n "$suite" ] || return 1
+    print_info "Fetching signed APT metadata for GitHub CLI and Git LFS ($suite/$arch)..."
+    curl -fsSL "$GH_APT_URL/$gh_key" -o "$work/$gh_key" || return 1
+    curl -fsSL "$GIT_LFS_KEY_URL" -o "$work/$lfs_key" || return 1
+    printf 'deb [arch=%s signed-by=/etc/apt/keyrings/%s] %s stable main\n' "$arch" "$gh_key" "$GH_APT_URL" > "$work/github-cli.list" || return 1
+    printf 'deb [arch=%s signed-by=/etc/apt/keyrings/%s] %s %s main\n' "$arch" "$lfs_key" "$GIT_LFS_APT_URL" "$suite" > "$work/github_git-lfs.list" || return 1
+
+    # Verify both feeds before enabling either. Refresh only their indexes and keep Ubuntu's lists.
+    sed "s|signed-by=/etc/apt/keyrings/|signed-by=$work/|g" "$work/github-cli.list" "$work/github_git-lfs.list" > "$work/vendors.list" || return 1
+    chmod 0755 "$work" && chmod 0644 "$work"/* || return 1
+    repo_options=(-o "Dir::Etc::sourcelist=$work/vendors.list" -o 'Dir::Etc::sourceparts=-')
+    sudo apt-get "${repo_options[@]}" -o APT::Get::List-Cleanup=false -o APT::Update::Error-Mode=any update || return 1
+
+    for package in "${BASIC_LINUX_ESSENTIALS[@]}"; do
+        if [[ -n ${publishers[$package]:-} ]]; then
+            version=$(LC_ALL=C apt-cache "${repo_options[@]}" madison "$package" |
+                awk -v repo="${publishers[$package]}" '$5 == repo {print $3; exit}')
+            if [ -z "$version" ]; then
+                print_error "No upstream $package package for $suite/$arch"
+                return 1
+            fi
+            package="$package=$version"
+        fi
+        packages+=("$package")
+    done
+
+    # Reuse an existing source even if its filename or Signed-By setting differs.
+    configured_sources=$(apt-get indextargets --format "\$(BASE_URI)" \
+        'Created-By: Packages' "Architecture: $arch" 'Component: main') || return 1
+    sudo install -d -m 0755 /etc/apt/keyrings || return 1
+    sudo install -C -m 0644 -t /etc/apt/keyrings "$work/$gh_key" "$work/$lfs_key" || return 1
+    if ! grep -Fxq "$GH_APT_URL/dists/stable/" <<< "$configured_sources"; then
+        sudo install -C -m 0644 -t /etc/apt/sources.list.d "$work/github-cli.list" || return 1
+    fi
+    if ! grep -Fxq "$GIT_LFS_APT_URL/dists/$suite/" <<< "$configured_sources"; then
+        sudo install -C -m 0644 -t /etc/apt/sources.list.d "$work/github_git-lfs.list" || return 1
+    fi
+
+    previous_holds="$(apt-mark showhold gh git-lfs)" || return 1
+    if [ -n "$previous_holds" ]; then
+        mapfile -t holds_to_restore <<< "$previous_holds"
+        sudo apt-mark unhold "${holds_to_restore[@]}" || return 1
+    fi
+    $PKG_INSTALL_CMD "${packages[@]}" || return 1
+    holds_to_restore=(gh git-lfs)
+)
+
 if section_selected "$SELECT_BASIC_TOOLS" && confirm_package_action "Install basic Linux essentials (${BASIC_LINUX_ESSENTIALS[*]})?"; then
     print_info "Installing basic Linux essentials..."
-    if ! $PKG_INSTALL_CMD "${BASIC_LINUX_ESSENTIALS[@]}"; then
+    if ! install_basic_tools; then
         print_error "Failed to install basic Linux essentials"
         exit 1
     fi
@@ -999,7 +1089,7 @@ if section_selected "$SELECT_DOCKER"; then
             if ! sudo tee /etc/apt/sources.list.d/docker.sources <<EOF
 Types: deb
 URIs: $DOCKER_UBUNTU_REPOSITORY_URL
-Suites: $(docker_ubuntu_codename)
+Suites: $(ubuntu_codename)
 Components: stable
 Architectures: $(docker_repository_arch)
 Signed-By: /etc/apt/keyrings/docker.asc
