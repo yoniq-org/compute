@@ -4160,7 +4160,7 @@ main() {
     fi
 
     if [ -n "${VIRTUAL_ENV:-}" ]; then
-        export HF_HUB_DISABLE_SHARED_BLOBS="${HF_HUB_DISABLE_SHARED_BLOBS:-1}"
+        export HF_HUB_DISABLE_SHARED_BLOBS="${HF_HUB_DISABLE_SHARED_BLOBS:-0}"
         export DG_JIT_CACHE_DIR="$VIRTUAL_ENV/.cache/deep_gemm"
         export FLASHINFER_WORKSPACE_BASE="$VIRTUAL_ENV"
         export SGLANG_CACHE_DIR="$VIRTUAL_ENV/.cache/sglang"

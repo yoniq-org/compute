@@ -1110,7 +1110,8 @@ fi
 
 export HF_HOME="$HF_PATH"
 export HF_HUB_CACHE="$HF_PATH/hub"
-export HF_HUB_DISABLE_SHARED_BLOBS="${HF_HUB_DISABLE_SHARED_BLOBS:-1}"
+export HF_HUB_DISABLE_SHARED_BLOBS="${HF_HUB_DISABLE_SHARED_BLOBS:-0}"
+export HF_XET_HIGH_PERFORMANCE="${HF_XET_HIGH_PERFORMANCE:-1}"
 
 if ! select_cuda_for_env; then
     if [ "$BEING_SOURCED" = false ]; then
@@ -1551,7 +1552,8 @@ export XDG_CACHE_HOME="\${VIRTUAL_ENV:-$ENV_PATH}/.cache"
 # Set ML environment variables
 export HF_HOME="$HF_PATH"
 export HF_HUB_CACHE="$HF_PATH/hub"
-export HF_HUB_DISABLE_SHARED_BLOBS="\${HF_HUB_DISABLE_SHARED_BLOBS:-1}"
+export HF_HUB_DISABLE_SHARED_BLOBS="\${HF_HUB_DISABLE_SHARED_BLOBS:-0}"
+export HF_XET_HIGH_PERFORMANCE="\${HF_XET_HIGH_PERFORMANCE:-1}"
 ${CUDA_ACTIVATE_SNIPPET}
 
 echo "ML environment activated with:"
