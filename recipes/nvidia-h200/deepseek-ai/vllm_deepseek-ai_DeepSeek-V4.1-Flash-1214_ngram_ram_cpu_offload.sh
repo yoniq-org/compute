@@ -22,7 +22,7 @@ SPECULATIVE="--speculative-config {\"method\":\"dspark\",\"num_speculative_token
 QUANTIZATION=""
 NO_PREFIX_CACHE="--no-enable-prefix-caching"
 REASONING_PARSER_PLUGIN=""
-EXTRA_ARGS="--tokenizer-mode deepseek_v41 --mm-encoder-tp-mode data --engram-config {\"cpu_offload\":true,\"use_thp\":false} --offload-backend uva --cpu-offload-gb 23 --cpu-offload-params w13_weight w13_weight_scale w2_weight_scale"
+EXTRA_ARGS="--tokenizer-mode deepseek_v41 --mm-encoder-tp-mode data --engram-config {\"cpu_offload\":true,\"use_thp\":false} --offload-backend uva --cpu-offload-gb 34 --cpu-offload-params w13_weight w13_weight_scale w2_weight_scale"
 
 RECIPE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$RECIPE_DIR/../../../tools/recipes/inference_recipe.sh"

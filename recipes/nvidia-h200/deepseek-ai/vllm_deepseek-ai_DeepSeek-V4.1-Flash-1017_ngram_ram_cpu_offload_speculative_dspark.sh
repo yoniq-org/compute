@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 
-PYTHON_ENV="env_h200-deepseek-v41-1017-vllm-5df63a720"
+PYTHON_ENV="env_h200-deepseek-1214-vllm-4cc0dd4cb"
 INFERENCE_PROVIDER="vLLM"
 INFERENCE_ENV="env VLLM_USE_RUST_FRONTEND=0"
 MODEL_REPO="deepseek-ai/DeepSeek-V4.1-Flash-1017"
 MODEL_NAME="deepseek_v41"
-SERVED_MODEL_NAME="deepseek-ai/DeepSeek-V4.1-Flash-1017"
+SERVED_MODEL_NAME="deepseek"
 TRUST_REMOTE_CODE="--trust-remote-code"
 REASONING_PARSER="--reasoning-parser $MODEL_NAME"
 ENABLE_AUTO_TOOL_CHOICE="--enable-auto-tool-choice"
@@ -22,7 +22,7 @@ SPECULATIVE="--speculative-config {\"method\":\"dspark\",\"num_speculative_token
 QUANTIZATION=""
 NO_PREFIX_CACHE="--no-enable-prefix-caching"
 REASONING_PARSER_PLUGIN=""
-EXTRA_ARGS="--tokenizer-mode deepseek_v41 --mm-encoder-tp-mode data --engram-config {\"cpu_offload\":true,\"use_thp\":false} --offload-backend uva --cpu-offload-gb 48 --cpu-offload-params w13_weight w13_weight_scale w2_weight_scale"
+EXTRA_ARGS="--tokenizer-mode deepseek_v41 --mm-encoder-tp-mode data --engram-config {\"cpu_offload\":true,\"use_thp\":false} --offload-backend uva --cpu-offload-gb 42 --cpu-offload-params w13_weight w13_weight_scale w2_weight_scale"
 
 RECIPE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$RECIPE_DIR/../../../tools/recipes/inference_recipe.sh"
