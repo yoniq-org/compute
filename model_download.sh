@@ -20,9 +20,12 @@ exec python3 /dev/fd/3 "$@" 3<<'PY'
 """Download a Hugging Face snapshot and optionally prepare it for seeding."""
 
 import argparse
+import fcntl
+import json
 import os
 from pathlib import Path
 import re
+import stat
 import sys
 import tempfile
 
@@ -30,7 +33,8 @@ import tempfile
 def parse_args():
     parser = argparse.ArgumentParser(
         prog="./model_download.sh",
-        description="Download a full Hugging Face repository. Rerun to finish a partial download.",
+        description="Download a full Hugging Face repository. Reruns reuse completed files. "
+                    "If abandoned partial files are found, ask before removing them.",
         epilog="Example: ./model_download.sh Qwen/Qwen3.8-27B --seed",
         allow_abbrev=False,
     )
@@ -46,11 +50,19 @@ def parse_args():
     parser.add_argument("-y", "--yes", "--auto", action="store_true", help="Accept snapshot updates")
     parser.add_argument("--update-and-prune", action="store_true",
                         help="On update, check the new files and remove all other cached revisions "
-                             "of this repo. Keeps seed directories. Skips cleanup if already current.")
+                             "of this repo. Keeps seed directories. Skips revision pruning if current.")
+    parser.add_argument("--clean-incomplete", action="store_true",
+                        help="Only check this cached repo for abandoned partials and ask before removal.")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="Preview --clean-incomplete without deleting or prompting.")
     parser.add_argument("--seed", action="store_true",
                         help="Hard-link this revision under HF_HOME/../torrents on the same filesystem. "
                              "Use read-only access. No torrent client is started.")
     args = parser.parse_args()
+    if args.dry_run and not args.clean_incomplete:
+        parser.error("--dry-run requires --clean-incomplete")
+    if args.clean_incomplete and (args.seed or args.update_and_prune):
+        parser.error("--clean-incomplete cannot be combined with --seed or --update-and-prune")
     if args.repo and args.model:
         parser.error("Specify only one repository")
     args.repo = args.repo or args.model
@@ -127,6 +139,113 @@ def prune(hf, repo, old):
     print(f"Removed {len(old)} previous snapshot(s) from {repo.name}")
 
 
+PARTIAL = re.compile(r"([0-9a-f]{40}|[0-9a-f]{64})(?:\.[0-9a-f]{8})?\.incomplete")
+
+
+def disk_size(n):
+    return f"{n / 1e9:.2f} GB" if n >= 1e9 else f"{n:,} bytes"
+
+
+def cached_sizes(repo):
+    # Hub tree manifests let cleanup work offline, including for older revisions.
+    sizes = {}
+    for tree in (repo / "trees").glob("*.json"):
+        try:
+            entries = json.loads(tree.read_text())["files"]
+            for entry in entries.values():
+                key = entry.get("lfs_sha256") or entry.get("blob_id")
+                if key and isinstance(entry.get("size"), int):
+                    sizes[key] = entry["size"]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return sizes
+
+
+def check_partial(path, size, *, remove_if=None):
+    """Inspect or unlink one partial under the Hub's per-blob lock."""
+    repo = path.parent.parent
+    key = path.name.split(".")[0]
+    lock = repo.parent / ".locks" / repo.name / f"{key}.lock"
+    fd = None
+    try:
+        # Previews never create lock files. Acquire the lock again after the prompt.
+        if remove_if is not None:
+            lock.parent.mkdir(parents=True, exist_ok=True)
+        if remove_if is not None or lock.exists():
+            flags = os.O_RDWR | os.O_NOFOLLOW | (os.O_CREAT if remove_if is not None else 0)
+            fd = os.open(lock, flags, 0o664)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if repo.is_symlink() or path.parent.is_symlink() or lock.with_suffix(".lock.soft").exists():
+            return None
+        partial = path.lstat()
+        if not stat.S_ISREG(partial.st_mode) or partial.st_nlink != 1:
+            return None
+        blob = (path.parent / key).resolve(strict=True)
+        shared = repo.parent / "blobs"
+        if blob != path.parent / key and not (
+            blob.is_relative_to(shared) and re.fullmatch(r"[0-9a-f]{64}", blob.name)
+        ):
+            return None
+        if not blob.is_file() or blob.stat().st_size != size:
+            return None
+        identity = (partial.st_dev, partial.st_ino, partial.st_ctime_ns, partial.st_blocks * 512)
+        if remove_if is not None:
+            if identity != remove_if:
+                return None
+            path.unlink()
+        return identity
+    except (FileNotFoundError, BlockingIOError):
+        return None
+    except (OSError, RuntimeError) as exc:
+        print(f"Skipping {path.name}: {exc}", file=sys.stderr)
+        return None
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def clean_incomplete(repo, args, verified=None):
+    blobs = repo / "blobs"
+    sizes = None
+    candidates = {}
+    for path in sorted(blobs.glob("*.incomplete")):
+        match = PARTIAL.fullmatch(path.name)
+        if not match:
+            continue
+        if sizes is None:
+            sizes = cached_sizes(repo)
+            sizes.update(verified or {})
+        size = sizes.get(match[1])
+        if size is not None:
+            identity = check_partial(path, size)
+            if identity is not None:
+                candidates[path] = (size, identity)
+    if not candidates:
+        if args.clean_incomplete:
+            print(f"No abandoned partial files eligible for cleanup in {repo.name}.")
+        return
+    total = sum(identity[-1] for _, identity in candidates.values())
+    print(f"Found {len(candidates)} abandoned partial file(s) in {repo.name} ({disk_size(total)} on disk).")
+    if args.dry_run:
+        for path in candidates:
+            print(f"Would remove {path}")
+        return
+    try:
+        answer = input("Remove these abandoned partial files? [y/N] ")
+    except EOFError:
+        answer = ""
+    if answer.strip().lower() not in ("y", "yes"):
+        print("Keeping partial files.")
+        return
+    removed = 0
+    freed = 0
+    for path, (size, identity) in candidates.items():
+        if check_partial(path, size, remove_if=identity) is not None:
+            removed += 1
+            freed += identity[-1]
+    print(f"Removed {removed} of {len(candidates)} partial file(s) ({disk_size(freed)} on disk).")
+
+
 def download(args):
     # The Hub reads paths at import time. An explicit --path overrides both variables.
     if args.path:
@@ -143,6 +262,18 @@ def download(args):
 
     cache = Path(HF_HUB_CACHE).resolve()
     kinds = ("model", "dataset", "space") if args.repo_type == "auto" else (args.repo_type,)
+    if args.clean_incomplete:
+        from huggingface_hub.utils import validate_repo_id
+        validate_repo_id(args.repo)
+        matches = [cache / f"{kind}s--{args.repo.replace('/', '--')}" for kind in kinds]
+        matches = [repo for repo in matches if repo.is_dir()]
+        if not matches:
+            print(f"No local cache for {args.repo}.")
+            return
+        if len(matches) > 1:
+            sys.exit("Multiple cached repository types found. Specify --repo-type.")
+        clean_incomplete(matches[0], args)
+        return
     api = hf.HfApi()
     for kind in kinds:
         try:
@@ -169,6 +300,7 @@ def download(args):
     if updating and not (args.yes or args.update_and_prune):
         if input(f"Download new revision {info.sha} of {args.repo}? [y/N] ").lower() not in ("y", "yes"):
             print("Keeping the cached revision.")
+            clean_incomplete(repo, args)
             return
 
     request = dict(repo_id=args.repo, repo_type=kind, revision=info.sha, cache_dir=cache)
@@ -191,6 +323,11 @@ def download(args):
             prune(hf, repo, old)
         else:
             print("No revision change to prune.")
+    sizes = {
+        getattr(getattr(item, "lfs", None), "sha256", None) or getattr(item, "blob_id", None): item.size
+        for item in info.siblings
+    }
+    clean_incomplete(repo, args, sizes)
 
 
 if __name__ == "__main__":
