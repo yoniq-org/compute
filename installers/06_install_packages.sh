@@ -55,6 +55,7 @@ ENV_TYPES=(
   "h200-inclusionai-vllm"
   "h200-incoai-sglang"
   "h200-incoai-vllm"
+  "h200-inkling2mini-vllm-59e27f24e"
   "h200-intel-sglang"
   "h200-intel-vllm"
   "h200-liquidai-sglang"
@@ -68,8 +69,10 @@ ENV_TYPES=(
   "h200-minimax-m25-vllm-v0280"
   "h200-mistralai-sglang"
   "h200-mistralai-vllm"
+  "h200-museglimmer15-vllm-59e27f24e"
   "h200-nanbeige-sglang"
   "h200-nanbeige-vllm"
+  "h200-nemochonknano-vllm-59e27f24e"
   "h200-nemotron-ultra-vllm-9c2d21046"
   "h200-nex-n2-sglang-v0519"
   "h200-nex-n2-vllm-v0290"
@@ -215,6 +218,7 @@ declare -A ENV_DESCRIPTIONS=(
   ["h200-inclusionai-vllm"]="H200 InclusionAI (vLLM)"
   ["h200-incoai-sglang"]="H200 IncoAI (SGLang)"
   ["h200-incoai-vllm"]="H200 IncoAI (vLLM)"
+  ["h200-inkling2mini-vllm-59e27f24e"]="H200 Inkling 2 Mini (vLLM 59e27f24e)"
   ["h200-intel-sglang"]="H200 Intel (SGLang)"
   ["h200-intel-vllm"]="H200 Intel (vLLM)"
   ["h200-liquidai-sglang"]="H200 LiquidAI (SGLang)"
@@ -228,8 +232,10 @@ declare -A ENV_DESCRIPTIONS=(
   ["h200-minimax-m25-vllm-v0280"]="H200 MiniMax M2.5 (vLLM) 0.28.0"
   ["h200-mistralai-sglang"]="H200 MistralAI (SGLang)"
   ["h200-mistralai-vllm"]="H200 MistralAI (vLLM)"
+  ["h200-museglimmer15-vllm-59e27f24e"]="H200 Muse Glimmer 1.5 30B (vLLM 59e27f24e)"
   ["h200-nanbeige-sglang"]="H200 Nanbeige (SGLang)"
   ["h200-nanbeige-vllm"]="H200 Nanbeige (vLLM)"
+  ["h200-nemochonknano-vllm-59e27f24e"]="H200 NemoChonk Nano 95B (vLLM 59e27f24e)"
   ["h200-nemotron-ultra-vllm-9c2d21046"]="H200 NVIDIA Nemotron Ultra (vLLM) PR54788 merge"
   ["h200-nex-n2-sglang-v0519"]="H200 Nex N2 (SGLang) 0.5.19"
   ["h200-nex-n2-vllm-v0290"]="H200 Nex N2 (vLLM) 0.29.0"
@@ -444,376 +450,385 @@ resolve_env_type() {
         33|h200_incoai_vllm|h200-incoai-vllm)
             echo "h200-incoai-vllm"
             ;;
-        34|h200_intel_sglang|h200-intel-sglang)
+        34|h200_inkling2mini_vllm_59e27f24e|h200-inkling2mini-vllm-59e27f24e)
+            echo "h200-inkling2mini-vllm-59e27f24e"
+            ;;
+        35|h200_intel_sglang|h200-intel-sglang)
             echo "h200-intel-sglang"
             ;;
-        35|h200_intel_vllm|h200-intel-vllm)
+        36|h200_intel_vllm|h200-intel-vllm)
             echo "h200-intel-vllm"
             ;;
-        36|h200_liquidai_sglang|h200-liquidai-sglang)
+        37|h200_liquidai_sglang|h200-liquidai-sglang)
             echo "h200-liquidai-sglang"
             ;;
-        37|h200_liquidai_sglang_pr_31041|h200-liquidai-sglang-pr-31041)
+        38|h200_liquidai_sglang_pr_31041|h200-liquidai-sglang-pr-31041)
             echo "h200-liquidai-sglang-pr-31041"
             ;;
-        38|h200_liquidai_vllm|h200-liquidai-vllm)
+        39|h200_liquidai_vllm|h200-liquidai-vllm)
             echo "h200-liquidai-vllm"
             ;;
-        39|h200_meta_sglang|h200-meta-sglang)
+        40|h200_meta_sglang|h200-meta-sglang)
             echo "h200-meta-sglang"
             ;;
-        40|h200_meta_vllm|h200-meta-vllm)
+        41|h200_meta_vllm|h200-meta-vllm)
             echo "h200-meta-vllm"
             ;;
-        41|h200_microsoft_vllm|h200-microsoft-vllm)
+        42|h200_microsoft_vllm|h200-microsoft-vllm)
             echo "h200-microsoft-vllm"
             ;;
-        42|h200_minimax_m2_sglang_v0510_post1|h200-minimax-m2-sglang-v0510-post1)
+        43|h200_minimax_m2_sglang_v0510_post1|h200-minimax-m2-sglang-v0510-post1)
             echo "h200-minimax-m2-sglang-v0510-post1"
             ;;
-        43|h200_minimax_m2_vllm_0f3ce4c74|h200-minimax-m2-vllm-0f3ce4c74)
+        44|h200_minimax_m2_vllm_0f3ce4c74|h200-minimax-m2-vllm-0f3ce4c74)
             echo "h200-minimax-m2-vllm-0f3ce4c74"
             ;;
-        44|h200_minimax_m25_vllm_v0280|h200-minimax-m25-vllm-v0280)
+        45|h200_minimax_m25_vllm_v0280|h200-minimax-m25-vllm-v0280)
             echo "h200-minimax-m25-vllm-v0280"
             ;;
-        45|h200_mistralai_sglang|h200-mistralai-sglang)
+        46|h200_mistralai_sglang|h200-mistralai-sglang)
             echo "h200-mistralai-sglang"
             ;;
-        46|h200_mistralai_vllm|h200-mistralai-vllm)
+        47|h200_mistralai_vllm|h200-mistralai-vllm)
             echo "h200-mistralai-vllm"
             ;;
-        47|h200_nanbeige_sglang|h200-nanbeige-sglang)
+        48|h200_museglimmer15_vllm_59e27f24e|h200-museglimmer15-vllm-59e27f24e)
+            echo "h200-museglimmer15-vllm-59e27f24e"
+            ;;
+        49|h200_nanbeige_sglang|h200-nanbeige-sglang)
             echo "h200-nanbeige-sglang"
             ;;
-        48|h200_nanbeige_vllm|h200-nanbeige-vllm)
+        50|h200_nanbeige_vllm|h200-nanbeige-vllm)
             echo "h200-nanbeige-vllm"
             ;;
-        49|h200_nemotron_ultra_vllm_9c2d21046|h200-nemotron-ultra-vllm-9c2d21046)
+        51|h200_nemochonknano_vllm_59e27f24e|h200-nemochonknano-vllm-59e27f24e)
+            echo "h200-nemochonknano-vllm-59e27f24e"
+            ;;
+        52|h200_nemotron_ultra_vllm_9c2d21046|h200-nemotron-ultra-vllm-9c2d21046)
             echo "h200-nemotron-ultra-vllm-9c2d21046"
             ;;
-        50|h200_nex_n2_sglang_v0519|h200-nex-n2-sglang-v0519)
+        53|h200_nex_n2_sglang_v0519|h200-nex-n2-sglang-v0519)
             echo "h200-nex-n2-sglang-v0519"
             ;;
-        51|h200_nex_n2_vllm_v0290|h200-nex-n2-vllm-v0290)
+        54|h200_nex_n2_vllm_v0290|h200-nex-n2-vllm-v0290)
             echo "h200-nex-n2-vllm-v0290"
             ;;
-        52|h200_nvidia_deepseek_sglang|h200-nvidia-deepseek-sglang)
+        55|h200_nvidia_deepseek_sglang|h200-nvidia-deepseek-sglang)
             echo "h200-nvidia-deepseek-sglang"
             ;;
-        53|h200_nvidia_glm53_sglang_26fd7fd|h200-nvidia-glm53-sglang-26fd7fd)
+        56|h200_nvidia_glm53_sglang_26fd7fd|h200-nvidia-glm53-sglang-26fd7fd)
             echo "h200-nvidia-glm53-sglang-26fd7fd"
             ;;
-        54|h200_nvidia_glm53flash_dflash2_sglang_4a0c6f2fe|h200-nvidia-glm53flash-dflash2-sglang-4a0c6f2fe)
+        57|h200_nvidia_glm53flash_dflash2_sglang_4a0c6f2fe|h200-nvidia-glm53flash-dflash2-sglang-4a0c6f2fe)
             echo "h200-nvidia-glm53flash-dflash2-sglang-4a0c6f2fe"
             ;;
-        55|h200_nvidia_glm53flash_dflash2_vllm_3b5189828|h200-nvidia-glm53flash-dflash2-vllm-3b5189828)
+        58|h200_nvidia_glm53flash_dflash2_vllm_3b5189828|h200-nvidia-glm53flash-dflash2-vllm-3b5189828)
             echo "h200-nvidia-glm53flash-dflash2-vllm-3b5189828"
             ;;
-        56|h200_nvidia_muse_sglang_v0520|h200-nvidia-muse-sglang-v0520)
+        59|h200_nvidia_muse_sglang_v0520|h200-nvidia-muse-sglang-v0520)
             echo "h200-nvidia-muse-sglang-v0520"
             ;;
-        57|h200_nvidia_muse_vllm_v0290|h200-nvidia-muse-v0290)
+        60|h200_nvidia_muse_vllm_v0290|h200-nvidia-muse-v0290)
             echo "h200-nvidia-muse-vllm-v0290"
             ;;
-        58|h200_nvidia_nemotron|h200-nvidia-nemotron)
+        61|h200_nvidia_nemotron|h200-nvidia-nemotron)
             echo "h200-nvidia-nemotron"
             ;;
-        59|h200_nvidia_sglang|h200-nvidia-sglang)
+        62|h200_nvidia_sglang|h200-nvidia-sglang)
             echo "h200-nvidia-sglang"
             ;;
-        60|h200_nvidia_sglang_pr_33554|h200-nvidia-sglang-pr-33554)
+        63|h200_nvidia_sglang_pr_33554|h200-nvidia-sglang-pr-33554)
             echo "h200-nvidia-sglang-pr-33554"
             ;;
-        61|h200_nvidia_vllm|h200-nvidia-vllm)
+        64|h200_nvidia_vllm|h200-nvidia-vllm)
             echo "h200-nvidia-vllm"
             ;;
-        62|h200_nvidia_vllm_pr_55222|h200-nvidia-vllm-pr-55222)
+        65|h200_nvidia_vllm_pr_55222|h200-nvidia-vllm-pr-55222)
             echo "h200-nvidia-vllm-pr-55222"
             ;;
-        63|h200_openai_sglang_pr_38626|h200-openai-sglang-pr-38626)
+        66|h200_openai_sglang_pr_38626|h200-openai-sglang-pr-38626)
             echo "h200-openai-sglang-pr-38626"
             ;;
-        64|h200_openai_vllm_pr_53207|h200-openai-vllm-pr-53207)
+        67|h200_openai_vllm_pr_53207|h200-openai-vllm-pr-53207)
             echo "h200-openai-vllm-pr-53207"
             ;;
-        65|h200_paradigma_inc_vllm_v0260|h200-paradigma-inc-vllm-v0260)
+        68|h200_paradigma_inc_vllm_v0260|h200-paradigma-inc-vllm-v0260)
             echo "h200-paradigma-inc-vllm-v0260"
             ;;
-        66|h200_poolside_laguna_xs_vllm|h200-poolside-laguna-xs-vllm)
+        69|h200_poolside_laguna_xs_vllm|h200-poolside-laguna-xs-vllm)
             echo "h200-poolside-laguna-xs-vllm"
             ;;
-        67|h200_poolside_sglang|h200-poolside-sglang)
+        70|h200_poolside_sglang|h200-poolside-sglang)
             echo "h200-poolside-sglang"
             ;;
-        68|h200_poolside_vllm|h200-poolside-vllm)
+        71|h200_poolside_vllm|h200-poolside-vllm)
             echo "h200-poolside-vllm"
             ;;
-        69|h200_primeintellect_sglang|h200-primeintellect-sglang)
+        72|h200_primeintellect_sglang|h200-primeintellect-sglang)
             echo "h200-primeintellect-sglang"
             ;;
-        70|h200_primeintellect_vllm|h200-primeintellect-vllm)
+        73|h200_primeintellect_vllm|h200-primeintellect-vllm)
             echo "h200-primeintellect-vllm"
             ;;
-        71|h200_qwen_flash_next_sglang|h200-qwen-flash-next-sglang)
+        74|h200_qwen_flash_next_sglang|h200-qwen-flash-next-sglang)
             echo "h200-qwen-flash-next-sglang"
             ;;
-        72|h200_qwen_flash_next_vllm|h200-qwen-flash-next-vllm)
+        75|h200_qwen_flash_next_vllm|h200-qwen-flash-next-vllm)
             echo "h200-qwen-flash-next-vllm"
             ;;
-        73|h200_qwen_flash_next_vllm_pr_54129|h200-qwen-flash-next-vllm-pr-54129)
+        76|h200_qwen_flash_next_vllm_pr_54129|h200-qwen-flash-next-vllm-pr-54129)
             echo "h200-qwen-flash-next-vllm-pr-54129"
             ;;
-        74|h200_qwen_sglang|h200-qwen-sglang)
+        77|h200_qwen_sglang|h200-qwen-sglang)
             echo "h200-qwen-sglang"
             ;;
-        75|h200_qwen_sglang_pr_22121|h200-qwen-sglang-pr-22121)
+        78|h200_qwen_sglang_pr_22121|h200-qwen-sglang-pr-22121)
             echo "h200-qwen-sglang-pr-22121"
             ;;
-        76|h200_qwen_vllm|h200-qwen-vllm)
+        79|h200_qwen_vllm|h200-qwen-vllm)
             echo "h200-qwen-vllm"
             ;;
-        77|h200_radixark_qwen_sglang|h200-radixark-qwen-sglang)
+        80|h200_radixark_qwen_sglang|h200-radixark-qwen-sglang)
             echo "h200-radixark-qwen-sglang"
             ;;
-        78|h200_radixark_sglang|h200-radixark-sglang)
+        81|h200_radixark_sglang|h200-radixark-sglang)
             echo "h200-radixark-sglang"
             ;;
-        79|h200_redhat_sglang_pr_35809|h200-redhat-sglang-pr-35809)
+        82|h200_redhat_sglang_pr_35809|h200-redhat-sglang-pr-35809)
             echo "h200-redhat-sglang-pr-35809"
             ;;
-        80|h200_redhatai_sglang|h200-redhatai-sglang)
+        83|h200_redhatai_sglang|h200-redhatai-sglang)
             echo "h200-redhatai-sglang"
             ;;
-        81|h200_redhatai_vllm|h200-redhatai-vllm)
+        84|h200_redhatai_vllm|h200-redhatai-vllm)
             echo "h200-redhatai-vllm"
             ;;
-        82|h200_stepfun_sglang|h200-stepfun-sglang)
+        85|h200_stepfun_sglang|h200-stepfun-sglang)
             echo "h200-stepfun-sglang"
             ;;
-        83|h200_stepfun_vllm|h200-stepfun-vllm)
+        86|h200_stepfun_vllm|h200-stepfun-vllm)
             echo "h200-stepfun-vllm"
             ;;
-        84|h200_xiaomimimo_flash_vllm_1ea7c63|h200-xiaomimimo-flash-vllm-1ea7c63)
+        87|h200_xiaomimimo_flash_vllm_1ea7c63|h200-xiaomimimo-flash-vllm-1ea7c63)
             echo "h200-xiaomimimo-flash-vllm-1ea7c63"
             ;;
-        85|h200_xiaomimimo_sglang_v0520|h200-xiaomimimo-sglang-v0520)
+        88|h200_xiaomimimo_sglang_v0520|h200-xiaomimimo-sglang-v0520)
             echo "h200-xiaomimimo-sglang-v0520"
             ;;
-        86|h200_xiaomimimo_vllm_v0300|h200-xiaomimimo-vllm-v0300)
+        89|h200_xiaomimimo_vllm_v0300|h200-xiaomimimo-vllm-v0300)
             echo "h200-xiaomimimo-vllm-v0300"
             ;;
-        87|h200_z_lab_sglang|h200-z-lab-sglang)
+        90|h200_z_lab_sglang|h200-z-lab-sglang)
             echo "h200-z-lab-sglang"
             ;;
-        88|h200_z_lab_sglang_pr_35209|h200-z-lab-sglang-pr-35209)
+        91|h200_z_lab_sglang_pr_35209|h200-z-lab-sglang-pr-35209)
             echo "h200-z-lab-sglang-pr-35209"
             ;;
-        89|h200_z_lab_vllm|h200-z-lab-vllm)
+        92|h200_z_lab_vllm|h200-z-lab-vllm)
             echo "h200-z-lab-vllm"
             ;;
-        90|h200_zyphra_legacy_vllm|h200-zyphra-legacy-vllm)
+        93|h200_zyphra_legacy_vllm|h200-zyphra-legacy-vllm)
             echo "h200-zyphra-legacy-vllm"
             ;;
-        91|h200_zyphra_sglang|h200-zyphra-sglang)
+        94|h200_zyphra_sglang|h200-zyphra-sglang)
             echo "h200-zyphra-sglang"
             ;;
-        92|h200_zyphra_sglang_pr_32517|h200-zyphra-sglang-pr-32517)
+        95|h200_zyphra_sglang_pr_32517|h200-zyphra-sglang-pr-32517)
             echo "h200-zyphra-sglang-pr-32517"
             ;;
-        93|h200_zyphra_vllm|h200-zyphra-vllm)
+        96|h200_zyphra_vllm|h200-zyphra-vllm)
             echo "h200-zyphra-vllm"
             ;;
-        94|rtxpro6k_allenai_vllm_73a5831127a9|rtxpro6k-allenai-vllm-73a5831127a9)
+        97|rtxpro6k_allenai_vllm_73a5831127a9|rtxpro6k-allenai-vllm-73a5831127a9)
             echo "rtxpro6k-allenai-vllm-73a5831127a9"
             ;;
-        95|rtxpro6k_allenai_vllm_73a78e6f1f38|rtxpro6k-allenai-vllm-73a78e6f1f38)
+        98|rtxpro6k_allenai_vllm_73a78e6f1f38|rtxpro6k-allenai-vllm-73a78e6f1f38)
             echo "rtxpro6k-allenai-vllm-73a78e6f1f38"
             ;;
-        96|rtxpro6k_arcee_ai_vllm_73a5831127a9|rtxpro6k-arcee-ai-vllm-73a5831127a9)
+        99|rtxpro6k_arcee_ai_vllm_73a5831127a9|rtxpro6k-arcee-ai-vllm-73a5831127a9)
             echo "rtxpro6k-arcee-ai-vllm-73a5831127a9"
             ;;
-        97|rtxpro6k_arcee_ai_vllm_c8414a82712b|rtxpro6k-arcee-ai-vllm-c8414a82712b)
+        100|rtxpro6k_arcee_ai_vllm_c8414a82712b|rtxpro6k-arcee-ai-vllm-c8414a82712b)
             echo "rtxpro6k-arcee-ai-vllm-c8414a82712b"
             ;;
-        98|rtxpro6k_coherelabs_vllm_73a5831127a9|rtxpro6k-coherelabs-vllm-73a5831127a9)
+        101|rtxpro6k_coherelabs_vllm_73a5831127a9|rtxpro6k-coherelabs-vllm-73a5831127a9)
             echo "rtxpro6k-coherelabs-vllm-73a5831127a9"
             ;;
-        99|rtxpro6k_datalab_to_vllm_73a5831127a9|rtxpro6k-datalab-to-vllm-73a5831127a9)
+        102|rtxpro6k_datalab_to_vllm_73a5831127a9|rtxpro6k-datalab-to-vllm-73a5831127a9)
             echo "rtxpro6k-datalab-to-vllm-73a5831127a9"
             ;;
-        100|rtxpro6k_deepseek_v41_1017_vllm_pr_60762|rtxpro6k-deepseek-v41-1017-vllm-pr-60762)
+        103|rtxpro6k_deepseek_v41_1017_vllm_pr_60762|rtxpro6k-deepseek-v41-1017-vllm-pr-60762)
             echo "rtxpro6k-deepseek-v41-1017-vllm-pr-60762"
             ;;
-        101|rtxpro6k_deepseek_v41_vllm_pr_56509|rtxpro6k-deepseek-v41-vllm-pr-56509)
+        104|rtxpro6k_deepseek_v41_vllm_pr_56509|rtxpro6k-deepseek-v41-vllm-pr-56509)
             echo "rtxpro6k-deepseek-v41-vllm-pr-56509"
             ;;
-        102|rtxpro6k_glm53_vllm_2617fe938|rtxpro6k-glm53-vllm-2617fe938)
+        105|rtxpro6k_glm53_vllm_2617fe938|rtxpro6k-glm53-vllm-2617fe938)
             echo "rtxpro6k-glm53-vllm-2617fe938"
             ;;
-        103|rtxpro6k_google_sglang_1093c501dfef|rtxpro6k-google-sglang-1093c501dfef)
+        106|rtxpro6k_google_sglang_1093c501dfef|rtxpro6k-google-sglang-1093c501dfef)
             echo "rtxpro6k-google-sglang-1093c501dfef"
             ;;
-        104|rtxpro6k_google_vllm_73a5831127a9|rtxpro6k-google-vllm-73a5831127a9)
+        107|rtxpro6k_google_vllm_73a5831127a9|rtxpro6k-google-vllm-73a5831127a9)
             echo "rtxpro6k-google-vllm-73a5831127a9"
             ;;
-        105|rtxpro6k_ibm_granite_sglang_fa7784d140ee|rtxpro6k-ibm-granite-sglang-fa7784d140ee)
+        108|rtxpro6k_ibm_granite_sglang_fa7784d140ee|rtxpro6k-ibm-granite-sglang-fa7784d140ee)
             echo "rtxpro6k-ibm-granite-sglang-fa7784d140ee"
             ;;
-        106|rtxpro6k_ibm_granite_vllm_73a5831127a9|rtxpro6k-ibm-granite-vllm-73a5831127a9)
+        109|rtxpro6k_ibm_granite_vllm_73a5831127a9|rtxpro6k-ibm-granite-vllm-73a5831127a9)
             echo "rtxpro6k-ibm-granite-vllm-73a5831127a9"
             ;;
-        107|rtxpro6k_inclusionai_sglang_1093c501dfef|rtxpro6k-inclusionai-sglang-1093c501dfef)
+        110|rtxpro6k_inclusionai_sglang_1093c501dfef|rtxpro6k-inclusionai-sglang-1093c501dfef)
             echo "rtxpro6k-inclusionai-sglang-1093c501dfef"
             ;;
-        108|rtxpro6k_inclusionai_vllm_73a5831127a9|rtxpro6k-inclusionai-vllm-73a5831127a9)
+        111|rtxpro6k_inclusionai_vllm_73a5831127a9|rtxpro6k-inclusionai-vllm-73a5831127a9)
             echo "rtxpro6k-inclusionai-vllm-73a5831127a9"
             ;;
-        109|rtxpro6k_incoai_sglang_964c45cf3|rtxpro6k-incoai-sglang-964c45cf3)
+        112|rtxpro6k_incoai_sglang_964c45cf3|rtxpro6k-incoai-sglang-964c45cf3)
             echo "rtxpro6k-incoai-sglang-964c45cf3"
             ;;
-        110|rtxpro6k_incoai_sglang_fa7784d140ee|rtxpro6k-incoai-sglang-fa7784d140ee)
+        113|rtxpro6k_incoai_sglang_fa7784d140ee|rtxpro6k-incoai-sglang-fa7784d140ee)
             echo "rtxpro6k-incoai-sglang-fa7784d140ee"
             ;;
-        111|rtxpro6k_incoai_sglang_pr_028ac64f7|rtxpro6k-incoai-sglang-pr-028ac64f7)
+        114|rtxpro6k_incoai_sglang_pr_028ac64f7|rtxpro6k-incoai-sglang-pr-028ac64f7)
             echo "rtxpro6k-incoai-sglang-pr-028ac64f7"
             ;;
-        112|rtxpro6k_incoai_vllm_73a583112|rtxpro6k-incoai-vllm-73a583112)
+        115|rtxpro6k_incoai_vllm_73a583112|rtxpro6k-incoai-vllm-73a583112)
             echo "rtxpro6k-incoai-vllm-73a583112"
             ;;
-        113|rtxpro6k_incoai_vllm_pr_417b0b6aa|rtxpro6k-incoai-vllm-pr-417b0b6aa)
+        116|rtxpro6k_incoai_vllm_pr_417b0b6aa|rtxpro6k-incoai-vllm-pr-417b0b6aa)
             echo "rtxpro6k-incoai-vllm-pr-417b0b6aa"
             ;;
-        114|rtxpro6k_intel_sglang|rtxpro6k-intel-sglang)
+        117|rtxpro6k_intel_sglang|rtxpro6k-intel-sglang)
             echo "rtxpro6k-intel-sglang"
             ;;
-        115|rtxpro6k_intel_vllm_73a5831127a9|rtxpro6k-intel-vllm-73a5831127a9)
+        118|rtxpro6k_intel_vllm_73a5831127a9|rtxpro6k-intel-vllm-73a5831127a9)
             echo "rtxpro6k-intel-vllm-73a5831127a9"
             ;;
-        116|rtxpro6k_liquidai_sglang|rtxpro6k-liquidai-sglang)
+        119|rtxpro6k_liquidai_sglang|rtxpro6k-liquidai-sglang)
             echo "rtxpro6k-liquidai-sglang"
             ;;
-        117|rtxpro6k_liquidai_sglang_pr_31041|rtxpro6k-liquidai-sglang-pr-31041)
+        120|rtxpro6k_liquidai_sglang_pr_31041|rtxpro6k-liquidai-sglang-pr-31041)
             echo "rtxpro6k-liquidai-sglang-pr-31041"
             ;;
-        118|rtxpro6k_meta_models_sglang_fa7784d140ee|rtxpro6k-meta-models-sglang-fa7784d140ee)
+        121|rtxpro6k_meta_models_sglang_fa7784d140ee|rtxpro6k-meta-models-sglang-fa7784d140ee)
             echo "rtxpro6k-meta-models-sglang-fa7784d140ee"
             ;;
-        119|rtxpro6k_meta_models_vllm_73a5831127a9|rtxpro6k-meta-models-vllm-73a5831127a9)
+        122|rtxpro6k_meta_models_vllm_73a5831127a9|rtxpro6k-meta-models-vllm-73a5831127a9)
             echo "rtxpro6k-meta-models-vllm-73a5831127a9"
             ;;
-        120|rtxpro6k_microsoft_vllm_73a5831127a9|rtxpro6k-microsoft-vllm-73a5831127a9)
+        123|rtxpro6k_microsoft_vllm_73a5831127a9|rtxpro6k-microsoft-vllm-73a5831127a9)
             echo "rtxpro6k-microsoft-vllm-73a5831127a9"
             ;;
-        121|rtxpro6k_minimaxai_vllm_e0317b28ce3b|rtxpro6k-minimaxai-vllm-e0317b28ce3b)
+        124|rtxpro6k_minimaxai_vllm_e0317b28ce3b|rtxpro6k-minimaxai-vllm-e0317b28ce3b)
             echo "rtxpro6k-minimaxai-vllm-e0317b28ce3b"
             ;;
-        122|rtxpro6k_mistralai_sglang_fa7784d140ee|rtxpro6k-mistralai-sglang-fa7784d140ee)
+        125|rtxpro6k_mistralai_sglang_fa7784d140ee|rtxpro6k-mistralai-sglang-fa7784d140ee)
             echo "rtxpro6k-mistralai-sglang-fa7784d140ee"
             ;;
-        123|rtxpro6k_mistralai_vllm_73a5831127a9|rtxpro6k-mistralai-vllm-73a5831127a9)
+        126|rtxpro6k_mistralai_vllm_73a5831127a9|rtxpro6k-mistralai-vllm-73a5831127a9)
             echo "rtxpro6k-mistralai-vllm-73a5831127a9"
             ;;
-        124|rtxpro6k_mistralai_vllm_pr_678ef33584da|rtxpro6k-mistralai-vllm-pr-678ef33584da)
+        127|rtxpro6k_mistralai_vllm_pr_678ef33584da|rtxpro6k-mistralai-vllm-pr-678ef33584da)
             echo "rtxpro6k-mistralai-vllm-pr-678ef33584da"
             ;;
-        125|rtxpro6k_moonshotai_vllm_73a5831127a9|rtxpro6k-moonshotai-vllm-73a5831127a9)
+        128|rtxpro6k_moonshotai_vllm_73a5831127a9|rtxpro6k-moonshotai-vllm-73a5831127a9)
             echo "rtxpro6k-moonshotai-vllm-73a5831127a9"
             ;;
-        126|rtxpro6k_nanbeige_sglang|rtxpro6k-nanbeige-sglang)
+        129|rtxpro6k_nanbeige_sglang|rtxpro6k-nanbeige-sglang)
             echo "rtxpro6k-nanbeige-sglang"
             ;;
-        127|rtxpro6k_nanbeige_vllm_pr_62f6de733d7a|rtxpro6k-nanbeige-vllm-pr-62f6de733d7a)
+        130|rtxpro6k_nanbeige_vllm_pr_62f6de733d7a|rtxpro6k-nanbeige-vllm-pr-62f6de733d7a)
             echo "rtxpro6k-nanbeige-vllm-pr-62f6de733d7a"
             ;;
-        128|rtxpro6k_nex_agi_vllm_e0317b28ce3b|rtxpro6k-nex-agi-vllm-e0317b28ce3b)
+        131|rtxpro6k_nex_agi_vllm_e0317b28ce3b|rtxpro6k-nex-agi-vllm-e0317b28ce3b)
             echo "rtxpro6k-nex-agi-vllm-e0317b28ce3b"
             ;;
-        129|rtxpro6k_nvidia_glm53_sglang_26fd7fd|rtxpro6k-nvidia-glm53-sglang-26fd7fd)
+        132|rtxpro6k_nvidia_glm53_sglang_26fd7fd|rtxpro6k-nvidia-glm53-sglang-26fd7fd)
             echo "rtxpro6k-nvidia-glm53-sglang-26fd7fd"
             ;;
-        130|rtxpro6k_nvidia_glm53flash_dflash2_sglang_pr_38430|rtxpro6k-nvidia-glm53flash-dflash2-sglang-pr-38430)
+        133|rtxpro6k_nvidia_glm53flash_dflash2_sglang_pr_38430|rtxpro6k-nvidia-glm53flash-dflash2-sglang-pr-38430)
             echo "rtxpro6k-nvidia-glm53flash-dflash2-sglang-pr-38430"
             ;;
-        131|rtxpro6k_nvidia_glm53flash_dflash2_vllm_8c60cf07b|rtxpro6k-nvidia-glm53flash-dflash2-vllm-8c60cf07b)
+        134|rtxpro6k_nvidia_glm53flash_dflash2_vllm_8c60cf07b|rtxpro6k-nvidia-glm53flash-dflash2-vllm-8c60cf07b)
             echo "rtxpro6k-nvidia-glm53flash-dflash2-vllm-8c60cf07b"
             ;;
-        132|rtxpro6k_nvidia_glm53flash_sglang_pr_38430|rtxpro6k-nvidia-glm53flash-sglang-pr-38430)
+        135|rtxpro6k_nvidia_glm53flash_sglang_pr_38430|rtxpro6k-nvidia-glm53flash-sglang-pr-38430)
             echo "rtxpro6k-nvidia-glm53flash-sglang-pr-38430"
             ;;
-        133|rtxpro6k_nvidia_qwen38_vllm_9c2d21046|rtxpro6k-nvidia-qwen38-vllm-9c2d21046)
+        136|rtxpro6k_nvidia_qwen38_vllm_9c2d21046|rtxpro6k-nvidia-qwen38-vllm-9c2d21046)
             echo "rtxpro6k-nvidia-qwen38-vllm-9c2d21046"
             ;;
-        134|rtxpro6k_nvidia_sglang_964c45cf3|rtxpro6k-nvidia-sglang-964c45cf3)
+        137|rtxpro6k_nvidia_sglang_964c45cf3|rtxpro6k-nvidia-sglang-964c45cf3)
             echo "rtxpro6k-nvidia-sglang-964c45cf3"
             ;;
-        135|rtxpro6k_nvidia_sglang_pr_13e5dcf04f082f8040f46d49|rtxpro6k-nvidia-sglang-pr-13e5dcf04f082f8040f46d49)
+        138|rtxpro6k_nvidia_sglang_pr_13e5dcf04f082f8040f46d49|rtxpro6k-nvidia-sglang-pr-13e5dcf04f082f8040f46d49)
             echo "rtxpro6k-nvidia-sglang-pr-13e5dcf04f082f8040f46d49"
             ;;
-        136|rtxpro6k_nvidia_vllm_73a5831127a9|rtxpro6k-nvidia-vllm-73a5831127a9)
+        139|rtxpro6k_nvidia_vllm_73a5831127a9|rtxpro6k-nvidia-vllm-73a5831127a9)
             echo "rtxpro6k-nvidia-vllm-73a5831127a9"
             ;;
-        137|rtxpro6k_nvidia_vllm_pr_39e0ce172|rtxpro6k-nvidia-vllm-pr-39e0ce172)
+        140|rtxpro6k_nvidia_vllm_pr_39e0ce172|rtxpro6k-nvidia-vllm-pr-39e0ce172)
             echo "rtxpro6k-nvidia-vllm-pr-39e0ce172"
             ;;
-        138|rtxpro6k_nvidia_vllm_pr_9fedd24fa864|rtxpro6k-nvidia-vllm-pr-9fedd24fa864)
+        141|rtxpro6k_nvidia_vllm_pr_9fedd24fa864|rtxpro6k-nvidia-vllm-pr-9fedd24fa864)
             echo "rtxpro6k-nvidia-vllm-pr-9fedd24fa864"
             ;;
-        139|rtxpro6k_openai_vllm_73a5831127a9|rtxpro6k-openai-vllm-73a5831127a9)
+        142|rtxpro6k_openai_vllm_73a5831127a9|rtxpro6k-openai-vllm-73a5831127a9)
             echo "rtxpro6k-openai-vllm-73a5831127a9"
             ;;
-        140|rtxpro6k_paradigma_inc_vllm_73a5831127a9|rtxpro6k-paradigma-inc-vllm-73a5831127a9)
+        143|rtxpro6k_paradigma_inc_vllm_73a5831127a9|rtxpro6k-paradigma-inc-vllm-73a5831127a9)
             echo "rtxpro6k-paradigma-inc-vllm-73a5831127a9"
             ;;
-        141|rtxpro6k_poolside_vllm_73a5831127a9|rtxpro6k-poolside-vllm-73a5831127a9)
+        144|rtxpro6k_poolside_vllm_73a5831127a9|rtxpro6k-poolside-vllm-73a5831127a9)
             echo "rtxpro6k-poolside-vllm-73a5831127a9"
             ;;
-        142|rtxpro6k_primeintellect_sglang|rtxpro6k-primeintellect-sglang)
+        145|rtxpro6k_primeintellect_sglang|rtxpro6k-primeintellect-sglang)
             echo "rtxpro6k-primeintellect-sglang"
             ;;
-        143|rtxpro6k_primeintellect_vllm_73a5831127a9|rtxpro6k-primeintellect-vllm-73a5831127a9)
+        146|rtxpro6k_primeintellect_vllm_73a5831127a9|rtxpro6k-primeintellect-vllm-73a5831127a9)
             echo "rtxpro6k-primeintellect-vllm-73a5831127a9"
             ;;
-        144|rtxpro6k_qwen_flash_next_vllm|rtxpro6k-qwen-flash-next-vllm)
+        147|rtxpro6k_qwen_flash_next_vllm|rtxpro6k-qwen-flash-next-vllm)
             echo "rtxpro6k-qwen-flash-next-vllm"
             ;;
-        145|rtxpro6k_qwen_flash_next_vllm_pr_54129|rtxpro6k-qwen-flash-next-vllm-pr-54129)
+        148|rtxpro6k_qwen_flash_next_vllm_pr_54129|rtxpro6k-qwen-flash-next-vllm-pr-54129)
             echo "rtxpro6k-qwen-flash-next-vllm-pr-54129"
             ;;
-        146|rtxpro6k_qwen_sglang|rtxpro6k-qwen-sglang)
+        149|rtxpro6k_qwen_sglang|rtxpro6k-qwen-sglang)
             echo "rtxpro6k-qwen-sglang"
             ;;
-        147|rtxpro6k_qwen_vllm_73a5831127a9|rtxpro6k-qwen-vllm-73a5831127a9)
+        150|rtxpro6k_qwen_vllm_73a5831127a9|rtxpro6k-qwen-vllm-73a5831127a9)
             echo "rtxpro6k-qwen-vllm-73a5831127a9"
             ;;
-        148|rtxpro6k_radixark_sglang_fa7784d140ee|rtxpro6k-radixark-sglang-fa7784d140ee)
+        151|rtxpro6k_radixark_sglang_fa7784d140ee|rtxpro6k-radixark-sglang-fa7784d140ee)
             echo "rtxpro6k-radixark-sglang-fa7784d140ee"
             ;;
-        149|rtxpro6k_redhatai_vllm_73a5831127a9d2b8|rtxpro6k-redhatai-vllm-73a5831127a9d2b8)
+        152|rtxpro6k_redhatai_vllm_73a5831127a9d2b8|rtxpro6k-redhatai-vllm-73a5831127a9d2b8)
             echo "rtxpro6k-redhatai-vllm-73a5831127a9d2b8"
             ;;
-        150|rtxpro6k_stepfun_ai_sglang_f92199b569d2|rtxpro6k-stepfun-ai-sglang-f92199b569d2)
+        153|rtxpro6k_stepfun_ai_sglang_f92199b569d2|rtxpro6k-stepfun-ai-sglang-f92199b569d2)
             echo "rtxpro6k-stepfun-ai-sglang-f92199b569d2"
             ;;
-        151|rtxpro6k_xiaomimimo_flash_vllm_pr_58177|rtxpro6k-xiaomimimo-flash-vllm-pr-58177)
+        154|rtxpro6k_xiaomimimo_flash_vllm_pr_58177|rtxpro6k-xiaomimimo-flash-vllm-pr-58177)
             echo "rtxpro6k-xiaomimimo-flash-vllm-pr-58177"
             ;;
-        152|rtxpro6k_z_lab_vllm_73a5831127a9|rtxpro6k-z-lab-vllm-73a5831127a9)
+        155|rtxpro6k_z_lab_vllm_73a5831127a9|rtxpro6k-z-lab-vllm-73a5831127a9)
             echo "rtxpro6k-z-lab-vllm-73a5831127a9"
             ;;
-        153|rtxpro6k_z_lab_vllm_pr_e55909cad00f|rtxpro6k-z-lab-vllm-pr-e55909cad00f)
+        156|rtxpro6k_z_lab_vllm_pr_e55909cad00f|rtxpro6k-z-lab-vllm-pr-e55909cad00f)
             echo "rtxpro6k-z-lab-vllm-pr-e55909cad00f"
             ;;
-        154|rtxpro6k_zyphra_vllm_pr_2ce2f26c282d|rtxpro6k-zyphra-vllm-pr-2ce2f26c282d)
+        157|rtxpro6k_zyphra_vllm_pr_2ce2f26c282d|rtxpro6k-zyphra-vllm-pr-2ce2f26c282d)
             echo "rtxpro6k-zyphra-vllm-pr-2ce2f26c282d"
             ;;
-        155|rtxpro6k_zyphra_vllm_pr_b1b99a08b20f|rtxpro6k-zyphra-vllm-pr-b1b99a08b20f)
+        158|rtxpro6k_zyphra_vllm_pr_b1b99a08b20f|rtxpro6k-zyphra-vllm-pr-b1b99a08b20f)
             echo "rtxpro6k-zyphra-vllm-pr-b1b99a08b20f"
             ;;
-        156|custom|custom_uv|custom-uv|env_custom_uv)
+        159|custom|custom_uv|custom-uv|env_custom_uv)
             echo "custom_uv"
             ;;
-        157|custom_pip|custom-pip|env_custom_pip)
+        160|custom_pip|custom-pip|env_custom_pip)
             echo "custom_pip"
             ;;
         *)
@@ -1551,6 +1566,14 @@ install_h200_incoai_vllm() {
     install_dflash_vllm_for_environment "h200-incoai-vllm" "IncoAI" || return 1
 }
 
+install_h200_inkling2mini_vllm_59e27f24e() {
+    ensure_active_environment_matches "h200-inkling2mini-vllm-59e27f24e" || return 1
+    # Official vLLM main wheel for commit 59e27f24ef28035ebc97338749acbc1be2f5a5b0.
+    run_uv_install \
+        "https://wheels.vllm.ai/59e27f24ef28035ebc97338749acbc1be2f5a5b0/vllm-0.36.0rc1.dev826%2Bg59e27f24e-cp311-abi3-manylinux_2_28_x86_64.whl" \
+        --torch-backend=cu132 || return 1
+}
+
 install_h200_intel_sglang() {
     install_pinned_sglang_commit \
         "h200-intel-sglang" \
@@ -1676,6 +1699,14 @@ install_h200_mistralai_vllm() {
 
 
 
+install_h200_museglimmer15_vllm_59e27f24e() {
+    ensure_active_environment_matches "h200-museglimmer15-vllm-59e27f24e" || return 1
+    # Official vLLM main wheel for commit 59e27f24ef28035ebc97338749acbc1be2f5a5b0.
+    run_uv_install \
+        "https://wheels.vllm.ai/59e27f24ef28035ebc97338749acbc1be2f5a5b0/vllm-0.36.0rc1.dev826%2Bg59e27f24e-cp311-abi3-manylinux_2_28_x86_64.whl" \
+        --torch-backend=cu132 || return 1
+}
+
 install_h200_nanbeige_sglang() {
     local source_commit="3e59d89e53490d3b6957cb72754abf6a98c2b8a8"
     print_info "Installing the pinned Nanbeige SGLang fork commit $source_commit..."
@@ -1708,6 +1739,14 @@ install_h200_nanbeige_vllm() {
 }
 
 
+
+install_h200_nemochonknano_vllm_59e27f24e() {
+    ensure_active_environment_matches "h200-nemochonknano-vllm-59e27f24e" || return 1
+    # Official vLLM main wheel for commit 59e27f24ef28035ebc97338749acbc1be2f5a5b0.
+    run_uv_install \
+        "https://wheels.vllm.ai/59e27f24ef28035ebc97338749acbc1be2f5a5b0/vllm-0.36.0rc1.dev826%2Bg59e27f24e-cp311-abi3-manylinux_2_28_x86_64.whl" \
+        --torch-backend=cu132 || return 1
+}
 
 install_h200_nemotron_ultra_vllm_9c2d21046() {
     ensure_active_environment_matches "h200-nemotron-ultra-vllm-9c2d21046" || return 1
@@ -3728,6 +3767,9 @@ perform_environment_action() {
         h200-incoai-vllm)
             install_h200_incoai_vllm || return 1
             ;;
+        h200-inkling2mini-vllm-59e27f24e)
+            install_h200_inkling2mini_vllm_59e27f24e || return 1
+            ;;
         h200-intel-sglang)
             install_h200_intel_sglang || return 1
             ;;
@@ -3767,11 +3809,17 @@ perform_environment_action() {
         h200-mistralai-vllm)
             install_h200_mistralai_vllm || return 1
             ;;
+        h200-museglimmer15-vllm-59e27f24e)
+            install_h200_museglimmer15_vllm_59e27f24e || return 1
+            ;;
         h200-nanbeige-sglang)
             install_h200_nanbeige_sglang || return 1
             ;;
         h200-nanbeige-vllm)
             install_h200_nanbeige_vllm || return 1
+            ;;
+        h200-nemochonknano-vllm-59e27f24e)
+            install_h200_nemochonknano_vllm_59e27f24e || return 1
             ;;
         h200-nemotron-ultra-vllm-9c2d21046)
             install_h200_nemotron_ultra_vllm_9c2d21046 || return 1
