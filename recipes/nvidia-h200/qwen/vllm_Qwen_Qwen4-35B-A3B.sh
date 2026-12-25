@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 
-PYTHON_ENV="env_h200-qwen-vllm"
+PYTHON_ENV="env_h200-qwen4-vllm-999a4e760"
 INFERENCE_PROVIDER="vLLM"
-INFERENCE_ENV=""
+INFERENCE_ENV="env VLLM_USE_RUST_FRONTEND=1"
 MODEL_REPO="Qwen/Qwen4-35B-A3B"
 MODEL_NAME="qwen4"
 SERVED_MODEL_NAME="qwen"
