@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 
-PYTHON_ENV="env_h200-qwen-vllm"
+PYTHON_ENV="env_h200-qwen4-vllm-999a4e760"
 INFERENCE_PROVIDER="vLLM"
-INFERENCE_ENV=""
+INFERENCE_ENV="env VLLM_ALLOW_LONG_MAX_MODEL_LEN=1"
 MODEL_REPO="Qwen/Qwen3.8-27B"
 MODEL_NAME="qwen3"
 SERVED_MODEL_NAME="qwen"
@@ -22,7 +22,7 @@ SPECULATIVE="--speculative-config {\"method\":\"mtp\",\"num_speculative_tokens\"
 QUANTIZATION=""
 NO_PREFIX_CACHE="--no-enable-prefix-caching"
 REASONING_PARSER_PLUGIN=""
-EXTRA_ARGS=""
+EXTRA_ARGS='--hf-overrides {"text_config":{"rope_parameters":{"mrope_interleaved":true,"mrope_section":[11,11,10],"rope_type":"yarn","rope_theta":10000000,"partial_rotary_factor":0.25,"factor":4.0,"original_max_position_embeddings":262144}}}'
 
 RECIPE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$RECIPE_DIR/../../../tools/recipes/inference_recipe.sh"
@@ -31,7 +31,7 @@ BACKEND_ATTENTION_SM90=""
 BACKEND_FP8_GEMM_SM90=""
 BACKEND_FP4_GEMM_SM90=""
 BACKEND_MOE_RUNNER_SM90=""
-CONTEXT_LEN_VALUE_SM90=262144
+CONTEXT_LEN_VALUE_SM90=1000000
 GPU_MEM_UTIL_VALUE_SM90=0.883421
 TENSOR_PARALLEL_SIZE_SM90=1
 
